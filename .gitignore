@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+
+# Generated outputs (replay pages embed the observed flight's GPS track)
+*_blackbox.csv
+*_3d.html
+*_page.html
+*_response.png
+*.gif

@@ -1,0 +1,295 @@
+% Yaw-to-roll coupling for the Pilot-3 Y-tail aircraft (SimpleAircraftSim model)
+% Updated 2026-12-16. Numbers come from SimpleCalculator.py (wing: published
+% datums; tail: CAD-mesh measurements) and SimpleActuators.py. They are model
+% values, not measured flight values. The point of this note is the symbolic
+% chain; the numbers only illustrate it.
+
+\documentclass{article}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\begin{document}
+
+\section*{How yaw becomes roll on a Y-tail aircraft}
+
+A Y-tail has no ailerons. Its canted ruddervators can only yaw the aircraft
+(common deflection) or pitch it (differential deflection). Roll comes
+indirectly: yawing the nose makes the aircraft slip sideways through the air,
+and the wing turns that sideslip into a rolling moment. The chain is
+\[
+c \;\rightarrow\; \delta_{yaw} \;\rightarrow\; N_\delta \;\rightarrow\; \beta
+  \;\rightarrow\; L \;\rightarrow\; p .
+\]
+
+\subsection*{1. Tail command $\rightarrow$ yaw deflection}
+
+The common servo offset
+\begin{equation}
+c = \frac{S_1 + S_4}{2} - 1500 \quad [\mu\mathrm{s}]
+\end{equation}
+moves both panels the same way. With $\delta_{max}$ of travel at
+$\pm 500\,\mu\mathrm{s}$:
+\begin{equation}
+\delta_{yaw} = -\frac{\delta_{max}}{500}\, c \qquad (+\ \text{nose right})
+\end{equation}
+
+\subsection*{2. Yaw deflection $\rightarrow$ yaw moment}
+
+Each canted panel's normal force has a sideways component $\sin\Gamma_t$.
+Acting at the tail arm $l_t$:
+\begin{equation}
+N_\delta = \bar{q}\, S_t\, a_t\, \tau\, l_t \sin\Gamma_t \; \delta_{yaw}
+\;\equiv\; \bar{q}\, S\, b\; C_{n_\delta}\, \delta_{yaw},
+\qquad \bar{q} = \tfrac{1}{2}\rho V^2
+\end{equation}
+so the control derivative is
+\begin{equation}
+C_{n_\delta} = \frac{S_t\, a_t\, \tau\, l_t \sin\Gamma_t}{S\, b}.
+\end{equation}
+
+\subsection*{3. Yaw moment $\rightarrow$ sideslip}
+
+The nose swings until the aircraft's weathervane stiffness $C_{n_\beta}$
+balances the tail moment (quasi-static):
+\begin{equation}
+C_{n_\beta}\,\beta + C_{n_\delta}\,\delta_{yaw} = 0
+\quad\Rightarrow\quad
+\beta = -\frac{C_{n_\delta}}{C_{n_\beta}}\;\delta_{yaw}.
+\end{equation}
+$\bar{q}$ cancels: the sideslip produced per unit deflection is independent of
+airspeed. Note that $C_{n_\delta}$ and $C_{n_\beta}$ both grow with tail size,
+so a bigger tail is both stronger \emph{and} stiffer; only the ratio matters.
+
+\subsection*{4. Sideslip $\rightarrow$ roll moment}
+
+Sideslip rolls the aircraft through two effects that act the same way:
+wing dihedral, and the side force on the tail and fuselage acting a height
+$Z_{CP}$ above the CG.
+\begin{equation}
+C_{l_\beta,\mathrm{tot}} = \underbrace{-\frac{C_{L_\alpha}\,\Gamma}{4}}_{\text{dihedral}}
+\;+\; \underbrace{C_{Y_\beta}\,\frac{Z_{CP}}{b}}_{\text{side force above CG}}
+\;=\; -\frac{C_{L_\alpha}\,\Gamma_{\mathrm{eff}}}{4}
+\end{equation}
+\begin{equation}
+L = \bar{q}\, S\, b \left( C_{l_\beta,\mathrm{tot}}\,\beta + C_{l_r}\,\frac{r b}{2V} \right)
+\end{equation}
+
+\subsection*{5. Roll moment $\rightarrow$ steady roll rate}
+
+Roll damping $C_{l_p}$ resists roll rate. At equilibrium:
+\begin{equation}
+\frac{p\, b}{2V} = -\frac{C_{l_\beta,\mathrm{tot}}\,\beta + C_{l_r}\,\dfrac{r b}{2V}}{C_{l_p}}
+\end{equation}
+The roll rate settles with time constant
+\begin{equation}
+\tau_p = \frac{4\, I_{xx}}{\rho\, V\, S\, b^2\, |C_{l_p}|}.
+\end{equation}
+
+\subsection*{Result}
+
+Neglecting the small $C_{l_r}$ term and substituting steps 1--4:
+\begin{equation}
+\boxed{\;
+p \;=\; \frac{2V}{b}\cdot
+\frac{C_{l_\beta,\mathrm{tot}}}{C_{l_p}}\cdot
+\frac{C_{n_\delta}}{C_{n_\beta}}\cdot
+\delta_{yaw}
+\;}
+\end{equation}
+(Both $C_{l_\beta,\mathrm{tot}}$ and $C_{l_p}$ are negative, so $p$ has the sign
+of $\delta_{yaw}$: nose right $\rightarrow$ right wing down.)
+
+\subsection*{What the formula says}
+
+\begin{itemize}
+\item \textbf{Three ratios set the roll authority.}
+  $C_{n_\delta}/C_{n_\beta}$: how much sideslip the tail can force against the
+  aircraft's own weathervane stiffness.
+  $C_{l_\beta}/C_{l_p}$: how much roll rate that sideslip buys against roll damping.
+  $2V/b$: converts nondimensional roll rate to rad/s.
+\item \textbf{More dihedral (or a higher side-force centre) means more roll per
+  unit of yaw.} With zero effective dihedral, a Y-tail cannot roll the aircraft at all.
+\item \textbf{Roll rate is linear in airspeed}, because damping scales with
+  $b/2V$ while everything else scales with $\bar{q}$, which cancels.
+\item \textbf{A bigger tail does not automatically roll better.} It raises
+  $C_{n_\delta}$ and $C_{n_\beta}$ together; only a larger \emph{movable}
+  share (higher $\tau$ and control area per unit of fixed area) improves the ratio.
+\item \textbf{Roll is delayed.} The sideslip has to build first (Dutch-roll
+  transient, $\sim$0.5 s, with overshoot) before the roll moment appears,
+  so a Y-tail responds in roll more slowly than an aileron aircraft.
+\end{itemize}
+
+\subsection*{Numerical illustration (current model)}
+
+\begin{tabular}{llll}
+\toprule
+Symbol & Meaning & Value & Source \\
+\midrule
+$\delta_{max}$ & surface travel at $\pm 500\,\mu$s & $20^\circ$ & notional \\
+$S_t$ & tail area, both panels & 100 cm$^2$ & CAD mesh \\
+$a_t$ & panel lift slope & 3.745 rad$^{-1}$ & calculator \\
+$\tau$ & flap effectiveness (40\% movable) & 0.748 & calculator \\
+$l_t$ & tail moment arm & 0.180 m & CAD mesh \\
+$\Gamma_t$ & panel cant from horizontal & $42.5^\circ$ & published \\
+$S$, $b$ & wing area, span & 0.0404 m$^2$, 0.535 m & published \\
+$C_{n_\beta}$ & weathervane stiffness & 0.174 rad$^{-1}$ & calculator \\
+$C_{l_\beta}$ & dihedral ($\Gamma = 2^\circ$) & $-0.042$ rad$^{-1}$ & calculator \\
+$C_{Y_\beta} Z_{CP}/b$ & side force above CG & $-0.053$ rad$^{-1}$ & calculator \\
+$C_{l_p}$ & roll damping & $-0.804$ rad$^{-1}$ & calculator \\
+$I_{xx}$ & roll inertia & $4.76\times10^{-3}$ kg\,m$^2$ & sim \\
+\bottomrule
+\end{tabular}
+
+\medskip
+Intermediate values:
+\begin{align*}
+\delta_{yaw} &= -0.04\, c \ \text{deg} \\
+C_{n_\delta} &= 0.158\ \mathrm{rad^{-1}}, \qquad
+  C_{n_\delta}/C_{n_\beta} = 0.908 \\
+C_{l_\beta,\mathrm{tot}} &= -0.042 - 0.053 = -0.095\ \mathrm{rad^{-1}}
+  \quad (\Gamma_{\mathrm{eff}} = 4.5^\circ) \\
+\tau_p &= 0.15\ \text{s at } V = 11\ \text{m/s}
+\end{align*}
+
+Substituting into the boxed result ($p$ in deg/s, $V$ in m/s):
+\begin{align}
+p &\approx 0.400\, V\, \delta_{yaw} && (\delta_{yaw}\ \text{in deg}) \\
+p &\approx -0.016\, V\, c && (c\ \text{in}\ \mu\mathrm{s})
+\end{align}
+
+\textbf{Check against the sim:} at $V \approx 11$--$12$ m/s and $c = -100\,\mu$s,
+the formula gives $\beta \approx -3.6^\circ$ and $p \approx +18^\circ$/s.
+An open-loop sim step reached $+6.4^\circ$ roll at 0.5 s and $+33.4^\circ$ at
+2 s (about $18^\circ$/s once the sideslip had built), with $\beta$
+oscillating between $-1.2^\circ$ and $-5.6^\circ$ around the predicted value.
+
+\textbf{Against flight:} the typical roll rate in Flight 23 ($\approx 74^\circ$/s)
+is still several times what the model predicts, so at least one link in the
+chain is stronger on the real aircraft (surface throw, CG position, or the
+canted panels' direct rolling moment, which this chain omits).
+
+\section*{Alternative formulation: control-power constants}
+
+The Foamfly site expresses ruddervator authority as dimensional
+control-power constants (kg), with $A_r$ the movable (actuated) area and
+$\theta$ the panel cant:
+\begin{equation}
+k_{\text{yaw}} = \rho\left(A_r \sin^2\theta\right) l_t,
+\qquad
+k_{\text{pitch}} = \rho\left(A_r \cos^2\theta\right) l_t,
+\end{equation}
+with the moment for a deflection $\delta$ (rad)
+\begin{equation}
+N = k_{\text{yaw}}\, V^2\, \delta,
+\qquad
+M = k_{\text{pitch}}\, V^2\, \delta .
+\end{equation}
+
+\subsection*{Mapping onto the derivation}
+
+Step 2 writes the same moment as $N_\delta = \bar{q}\, S\, b\, C_{n_\delta}\,\delta_{yaw}$.
+Equating the two, with $\bar{q} = \tfrac{1}{2}\rho V^2$:
+\begin{equation}
+C_{n_\delta} = \frac{2\, k_{\text{yaw}}}{\rho\, S\, b}
+\end{equation}
+and the boxed result becomes
+\begin{equation}
+\boxed{\;
+p \;=\; \frac{2V}{b}\cdot
+\frac{C_{l_\beta,\mathrm{tot}}}{C_{l_p}}\cdot
+\frac{k_{\text{yaw}}}{\tfrac{1}{2}\rho\, S\, b\, C_{n_\beta}}\cdot
+\delta_{yaw}
+\;}
+\end{equation}
+In this form the principle reads directly: $k_{\text{yaw}}$ is the tail's
+authority to yaw the aircraft, $\tfrac{1}{2}\rho S b\, C_{n_\beta}$ is the
+aircraft's resistance to being yawed, and their ratio sets how much
+sideslip, and therefore roll, each degree of deflection buys.
+$k_{\text{pitch}}$ plays the same role in the pitch channel and does not
+enter the yaw-to-roll chain.
+
+\subsection*{What the site's $k$ assumes}
+
+Writing the site's moment in terms of $\bar{q}$ makes its assumptions visible:
+\begin{equation}
+N = \rho V^2 A_r \sin^2\theta\, l_t\, \delta
+  = \bar{q}\,\underbrace{(2)}_{\text{lift slope}}\,
+    \underbrace{A_r}_{\text{area}}\,
+    \underbrace{\sin^2\theta}_{\text{cant}}\; l_t\,\delta .
+\end{equation}
+The formulation is dimensionally and mathematically consistent, but it
+models each panel as the movable plate alone, turning the flow with a lift
+slope of 2 rad$^{-1}$, and projects the cant twice.
+
+\begin{enumerate}
+\item \textbf{Area.} A hinged surface changes the circulation of the
+  \emph{whole} panel, fixed part included. The force acts on the total panel
+  area $A_t = A_r / s$ (with $s$ the actuated area fraction), scaled by the
+  flap effectiveness $\tau(s)$, not on $A_r$ alone.
+\item \textbf{Lift slope.} The panel's lift slope is $a_t$ (finite-aspect-ratio
+  value, $\approx 3.7$ rad$^{-1}$ here), not 2.
+\item \textbf{Cant.} A panel deflected directly by its servo produces a
+  normal force whose sideways component is $\sin\theta$ (and vertical
+  component $\cos\theta$): one factor, not two.
+  $\sin^2\theta$ is correct for the tail's contribution to
+  \emph{stability} ($C_{n_\beta}$), where the panel sees only $\sin\theta$
+  of the sideslip and then pushes back with $\sin\theta$ of its force. It is
+  also correct for control if $\delta$ is defined as an ``effective rudder
+  angle'' whose panel deflection is $\delta\sin\theta$. Pilot-3's mix sends the
+  common term to both panels unchanged, so here the deflection is direct.
+\end{enumerate}
+
+\subsection*{Corrected constants, in the site's nomenclature}
+
+Keeping $\rho$, $A_r$, $\theta$, $l_t$ and $N = k V^2 \delta$:
+\begin{equation}
+\boxed{\;
+k_{\text{yaw}} = \frac{\rho}{2}\left(\frac{A_r}{s}\, a_t\, \tau\, \sin\theta\right) l_t,
+\qquad
+k_{\text{pitch}} = \frac{\rho}{2}\left(\frac{A_r}{s}\, a_t\, \tau\, \cos\theta\right) l_t
+\;}
+\end{equation}
+with
+\begin{equation}
+\tau = 1 - \frac{\theta_f - \sin\theta_f}{\pi},
+\qquad \theta_f = \arccos(2s - 1)
+\end{equation}
+(thin-airfoil plain-flap theory, using the actuated fraction $s$ as the
+chord fraction). Equivalently, the corrected constants are the site's
+multiplied by
+\begin{equation}
+\frac{k_{\text{corr}}}{k_{\text{site}}}
+= \underbrace{\frac{a_t\,\tau}{2\,s}}_{\text{area, slope, flap}}
+  \cdot
+  \underbrace{\frac{1}{\sin\theta}}_{\text{yaw cant}}
+\qquad\text{or}\qquad
+\frac{a_t\,\tau}{2\,s}\cdot\frac{1}{\cos\theta}\ \ \text{(pitch)} .
+\end{equation}
+The corrected ratio $k_{\text{pitch}} / k_{\text{yaw}} = \cot\theta$, not $\cot^2\theta$.
+
+\subsection*{Numbers}
+
+\begin{tabular}{lllll}
+\toprule
+Inputs & $s$ & $\tau$ & $k_{\text{yaw}}$ site $\rightarrow$ corrected & factor \\
+\midrule
+Published ($a_t = 3.83$, $\theta = 42.5^\circ$) & 0.298 & 0.659 &
+  $3.23\times10^{-4} \rightarrow 2.02\times10^{-3}$ kg & $6.3\times$ \\
+Current ($a_t = 3.745$, $\theta = 42.5^\circ$) & 0.40 & 0.748 &
+  $4.03\times10^{-4} \rightarrow 2.09\times10^{-3}$ kg & $5.2\times$ \\
+\bottomrule
+\end{tabular}
+
+\medskip
+With current inputs, the corrected $k_{\text{pitch}} = 2.28\times10^{-3}$ kg
+(site form: $4.79\times10^{-4}$). The corrected $k_{\text{yaw}}$ gives
+$C_{n_\delta} = 2k_{\text{yaw}}/(\rho S b) = 0.158$ rad$^{-1}$, the same value as
+step 2, so both formulations lead to $p \approx 0.400\, V\, \delta_{yaw}$. The
+uncorrected site constant would give $C_{n_\delta} = 0.030$ rad$^{-1}$ and
+$p \approx 0.077\, V\, \delta_{yaw}$, about five times weaker.
+
+\medskip
+\noindent\textit{Correction to the previous version of this note:} its
+``$p \approx 0.124\,V\,\delta_{yaw}$'' was off by a factor of two (it should have
+read 0.248). The $\mu$s form and the sim check in that version were correct.
+
+\end{document}
