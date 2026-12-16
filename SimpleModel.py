@@ -8,10 +8,13 @@ same tools used for real flights:
 and a control-response chart (PNG). Sim and flight logs therefore look the
 same and go through the same analysis scripts.
 
+The physics lives in Aircraft.step(), shared by these batch runs and by the
+live, gamepad-flown sim (fly.py).
+
 Usage:
     python3 SimpleModel.py --mode 2
     python3 SimpleModel.py --mode 1 --time 8 --out doublet --page
-    python3 replay_flight.py pilot3_blackbox_23.csv
+    python3 fly.py                      # fly it live with a gamepad
 """
 
 import argparse
@@ -83,7 +86,7 @@ def pitch_trim_us(speed, thrust):
     """Constant pitch-slot command (rud_us, firmware units) that trims level
     flight at `speed` with `thrust`: the tail cancels Cm0, the Cm_alpha moment
     at the level-flight alpha, and the thrust-line moment. Used by the
-    synthetic modes (the replay uses the logged pulses instead)."""
+    synthetic modes and as the live sim's default pitch trim."""
     q = 0.5 * datums.rho * speed ** 2
     cl_level = datums.mass * datums.g / (q * datums.wing_area)
     alpha = math.radians(datums.alpha_0_deg) + cl_level / datums.Cl_alpha
@@ -96,7 +99,7 @@ def pitch_trim_us(speed, thrust):
     return -pitch_deg * datums.servo_halfspan_us / datums.surface_max_deg
 
 
-dt = 0.005   # 200 Hz, same as the firmware loop
+dt = 0.01    # 100 Hz physics; servos still sample on their 50 Hz PWM frame
 
 # GPS reference for the blackbox lat/lon columns (any field works; the
 # renderers convert back to metres east/north of the launch point).
@@ -113,167 +116,164 @@ LOG_COLS = ["elapsed_s", "seq", "pitch_deg", "pitch_target_deg", "roll_deg", "ro
             "elev_us", "rud_us", "d1_deg", "d4_deg", "roll_rate_dps", "yaw_rate_dps",
             "beta_deg", "alpha_deg", "airspeed_mps"]
 
-def simulate(mode, total_time=20.0, log_hz=50.0, kp=None, kd=None, roll_schedule=None,
-             elev_schedule=None, start_altitude=30.0, verbose=True, pwm_schedule=None,
-             start_roll_deg=0.0, start_pitch_deg=None, start_heading_deg=0.0, init_speed=10.0):
-    """Run the sim. mode: 1 open-loop doublet, 2 closed-loop roll requests,
-    3 passive. Returns a list of rows matching LOG_COLS.
+class Aircraft:
+    """Rigid-body state and one physics step (NED world: x north, y east,
+    z down; body: x fwd, y right, z down). Controls are firmware mix units:
+    elev_us (common slot, + = roll/yaw right), rud_us (pitch slot, + = nose
+    down) and throttle (0..1)."""
 
-    pwm_schedule.update(t) may instead supply (S1, S4, S2) pulse widths in us;
-    these override the synthetic control law and speed controller."""
-    log_every   = max(1, int(round(1.0 / (log_hz * dt))))
+    def __init__(self, altitude=30.0, speed=10.0, pitch_deg=None, roll_deg=0.0, heading_deg=0.0):
+        self.launch_pitch_deg = datums.alpha_trim_deg if pitch_deg is None else pitch_deg
+        self.pos = np.array([0.0, 0.0, -altitude])
+        attitude = R.from_euler("ZYX", [math.radians(heading_deg),
+                                        math.radians(self.launch_pitch_deg),
+                                        math.radians(roll_deg)])
+        x, y, z, w = attitude.as_quat()
+        self.q = np.array([w, x, y, z])
+        self.velocity = speed * normalize(attitude.apply([1.0, 0.0, 0.0]))
+        self.omega = np.zeros(3)
+        self.ruddervators = Ruddervators()
+        self.t = 0.0
+        self.crashed = False
 
+    @property
+    def attitude(self):
+        return rotation_from_wxyz(self.q)
 
-    # --------------------------
-    # Aircraft Initial State  (NED: x north, y east, z down)
-    # --------------------------
-    pos = np.array([0.0, 0.0, -start_altitude])
+    def euler(self):
+        """(yaw, pitch, roll) in radians, ZYX."""
+        return self.attitude.as_euler("ZYX")
 
-    launch_angle_deg = datums.alpha_trim_deg if start_pitch_deg is None else start_pitch_deg
-    attitude = R.from_euler("ZYX", [math.radians(start_heading_deg),
-                                    math.radians(launch_angle_deg),
-                                    math.radians(start_roll_deg)])
-    x, y, z, w = attitude.as_quat()
-    q = np.array([w, x, y, z])
+    def euler_rates(self):
+        """(roll, pitch) Euler angle rates in rad/s, as the firmware's D terms use."""
+        _, theta, phi = self.euler()
+        p, q, r = self.omega
+        phi_dot = p + math.tan(theta) * (q * math.sin(phi) + r * math.cos(phi))
+        theta_dot = q * math.cos(phi) - r * math.sin(phi)
+        return phi_dot, theta_dot
 
-    forward_vec = normalize(attitude.apply([1.0, 0.0, 0.0]))
-    velocity    = init_speed * forward_vec
-    omega       = np.zeros(3)
-
-    b            = datums.b
-    MAC          = datums.MAC
-    wing_area    = datums.wing_area
-    mass         = datums.mass
-    rho          = datums.rho
-    k_drag       = datums.k_drag
-    g_vector     = np.array([0, 0, datums.g])
-
-    speed_controller = SpeedController()
-    v_set = speed_controller.setpoint
-    rud_trim = pitch_trim_us(v_set, k_drag * v_set ** 2)   # level-flight thrust = drag
-    roll_controller  = RollAngleController(kp=kp, kd=kd)
-    ruddervators     = Ruddervators()
-
-    log_rows = []
-
-    step = 0
-    for t in np.arange(dt, total_time + dt / 2, dt):
-        attitude    = rotation_from_wxyz(q)
+    def step(self, dt, elev_us, rud_us, throttle):
+        """Advance by dt. Returns the pre-step aero state for logging/HUD."""
+        t = self.t + dt
+        attitude = self.attitude
         forward_vec = normalize(attitude.apply([1.0, 0.0, 0.0]))
         right_vec   = normalize(attitude.apply([0.0, 1.0, 0.0]))
         down_vec    = normalize(attitude.apply([0.0, 0.0, 1.0]))
-        yaw_e, theta, phi = attitude.as_euler('ZYX')
 
-        v_rel_body = attitude.apply(velocity, inverse=True)
-        airspeed   = np.linalg.norm(v_rel_body)
-        if airspeed < 1e-6:
-            break
-        alpha = np.arctan2(v_rel_body[2], v_rel_body[0])
-        beta  = np.arcsin(np.clip(v_rel_body[1] / airspeed, -1.0, 1.0))
-        speed = airspeed
+        v_rel_body = attitude.apply(self.velocity, inverse=True)
+        speed = float(np.linalg.norm(v_rel_body))
+        if speed < 1e-6:
+            self.crashed = True
+            return None
+        alpha = math.atan2(v_rel_body[2], v_rel_body[0])
+        beta  = math.asin(float(np.clip(v_rel_body[1] / speed, -1.0, 1.0)))
 
-        pwm = pwm_schedule.update(t) if pwm_schedule is not None else None
-        if pwm is None:
-            thrust = speed_controller.update(speed)
-            throttle_us = 1000.0 + 1000.0 * speed_controller.throttle_fraction(thrust)
-        else:
-            throttle_fraction = float(np.clip(
-                (pwm[2] - datums.servo_min_us) / (datums.servo_max_us - datums.servo_min_us), 0.0, 1.0))
-            thrust = datums.thrust * throttle_fraction
-            throttle_us = float(pwm[2])
+        mass, rho, wing_area, b, MAC = datums.mass, datums.rho, datums.wing_area, datums.b, datums.MAC
+        throttle = float(np.clip(throttle, 0.0, 1.0))
+        thrust = datums.thrust * throttle
         thrust_accel = (thrust / mass) * forward_vec
-
-        drag_accel = (k_drag * speed**2) / mass
-        drag_vec   = -normalize(velocity) * drag_accel
-
-        cl        = lift_coefficient_alpha(alpha)
-        lift_force = 0.5 * rho * speed**2 * wing_area * cl
-        lift_dir  = normalize(np.cross(right_vec, normalize(velocity)))
+        drag_vec = -normalize(self.velocity) * (datums.k_drag * speed ** 2) / mass
+        cl = lift_coefficient_alpha(alpha)
+        lift_dir = normalize(np.cross(right_vec, normalize(self.velocity)))
         if np.linalg.norm(lift_dir) < 1e-6:
             lift_dir = -down_vec
-        lift_vec  = lift_dir * (lift_force / mass)
-
-        net_accel = thrust_accel + drag_vec + lift_vec + g_vector
+        lift_vec = lift_dir * (0.5 * rho * speed ** 2 * wing_area * cl / mass)
+        net_accel = thrust_accel + drag_vec + lift_vec + np.array([0.0, 0.0, datums.g])
 
         # --- Aerodynamic moments (nondimensional-derivative model) ---
-        q_dyn = 0.5 * rho * speed**2
-        b2V   = b   / (2.0 * speed)
-        c2V   = MAC / (2.0 * speed)
-
+        omega = self.omega
+        q_dyn = 0.5 * rho * speed ** 2
+        b2V, c2V = b / (2.0 * speed), MAC / (2.0 * speed)
         # Roll due to sideslip = wing dihedral (Cl_beta) + side force acting
         # Z_CP above the CG (CY_beta * Z_CP / b). The side force itself is
         # not applied as a translational force (not modeled yet).
         Cl_beta_total = datums.Cl_beta + datums.CY_beta * datums.Z_CP / b
-        M_roll  = q_dyn * wing_area * b   * (Cl_beta_total * beta
-                                              + datums.Cl_p * b2V * omega[0] + datums.Cl_r * b2V * omega[2])
+        M_roll  = q_dyn * wing_area * b * (Cl_beta_total * beta
+                                           + datums.Cl_p * b2V * omega[0] + datums.Cl_r * b2V * omega[2])
         M_pitch = q_dyn * wing_area * MAC * (datums.Cm0 + datums.Cm_alpha * alpha
-                                              + datums.Cm_q * c2V * omega[1])
+                                             + datums.Cm_q * c2V * omega[1])
         # Thrust line h_T above the CG (axial component): nose-down moment.
         M_pitch -= thrust * math.cos(math.radians(datums.phi_T_deg)) * datums.h_T
-        M_yaw   = q_dyn * wing_area * b   * (datums.Cn_beta  * beta
-                                              + datums.Cn_r * b2V * omega[2] + datums.Cn_p * b2V * omega[0])
-
+        M_yaw   = q_dyn * wing_area * b * (datums.Cn_beta * beta
+                                           + datums.Cn_r * b2V * omega[2] + datums.Cn_p * b2V * omega[0])
         M_roll  += roll_impulse.update(t)
         M_pitch += pitch_impulse.update(t)
         M_yaw   += yaw_impulse.update(t)
 
-        # --- Control commands (firmware mix units, us) -> actuators -> moments ---
-        phi_dot = omega[0] + np.tan(theta) * (omega[1] * np.sin(phi) + omega[2] * np.cos(phi))
+        # --- Controls (firmware mix units, us) -> servos -> tail moments ---
+        d1, d4 = self.ruddervators.update(t, dt, elev_us, rud_us)
+        c_roll, c_pitch, c_yaw = Ruddervators.moments(d1, d4, speed)
+        M_roll += c_roll
+        M_pitch += c_pitch
+        M_yaw += c_yaw
+
+        info = {"alpha": alpha, "beta": beta, "speed": speed, "d1": d1, "d4": d4,
+                "thrust": thrust, "throttle": throttle}
+
+        Ixx, Iyy, Izz = datums.Ixx, datums.Iyy, datums.Izz
+        pdot = (M_roll  - (Izz - Iyy) * omega[1] * omega[2]) / Ixx
+        qdot = (M_pitch - (Ixx - Izz) * omega[0] * omega[2]) / Iyy
+        rdot = (M_yaw   - (Iyy - Ixx) * omega[0] * omega[1]) / Izz
+        self.omega = omega + np.array([pdot, qdot, rdot]) * dt
+        self.velocity = self.velocity + net_accel * dt
+        self.pos = self.pos + self.velocity * dt
+        self.q = normalize(self.q + quat_derivative_wxyz(self.q, self.omega) * dt)
+        self.t = t
+        if self.pos[2] >= 0.0:          # reached the ground
+            self.crashed = True
+        return info
+
+
+def simulate(mode, total_time=20.0, log_hz=50.0, kp=None, kd=None, roll_schedule=None,
+             elev_schedule=None, start_altitude=30.0, verbose=True,
+             start_roll_deg=0.0, start_pitch_deg=None, start_heading_deg=0.0, init_speed=10.0):
+    """Run the sim. mode: 1 open-loop doublet, 2 closed-loop roll requests,
+    3 passive. Returns a list of rows matching LOG_COLS."""
+    log_every = max(1, int(round(1.0 / (log_hz * dt))))
+    ac = Aircraft(start_altitude, init_speed, start_pitch_deg, start_roll_deg, start_heading_deg)
+    speed_controller = SpeedController()
+    roll_controller  = RollAngleController(kp=kp, kd=kd)
+    v_set = speed_controller.setpoint
+    rud_trim = pitch_trim_us(v_set, datums.k_drag * v_set ** 2)   # level-flight thrust = drag
+
+    log_rows = []
+    step = 0
+    speed = init_speed
+    while ac.t < total_time - dt / 2 and not ac.crashed:
+        t_next = ac.t + dt
+        _, theta, phi = ac.euler()
+        phi_dot, _ = ac.euler_rates()
+        thrust = speed_controller.update(speed)
+        throttle = speed_controller.throttle_fraction(thrust)
         roll_req = 0.0
-        if pwm is not None:
-            # Logged S1/S4 pulses drive the servos directly. elev/rud are
-            # only derived for the log columns, not used for control.
-            s1_us, s4_us = pwm[0], pwm[1]
-            elev_us = datums.servo_center_us - (s1_us + s4_us) / 2.0
-            rud_us = (s1_us - s4_us) / 2.0
-            d1, d4 = ruddervators.update_pulses(t, dt, s1_us, s4_us)
-        elif mode == 1:
-            elev_us = (elev_schedule or roll_doublet).update(t)
-            rud_us = rud_trim
+        if mode == 1:
+            elev_us = (elev_schedule or roll_doublet).update(t_next)
         elif mode == 2:
-            roll_req = (roll_schedule or roll_step_cmd).update(t)
-            elev_us = roll_controller.update(roll_req, np.degrees(phi), np.degrees(phi_dot))
-            rud_us = rud_trim
+            roll_req = (roll_schedule or roll_step_cmd).update(t_next)
+            elev_us = roll_controller.update(roll_req, math.degrees(phi), math.degrees(phi_dot))
         else:
             elev_us = 0.0
-            rud_us = rud_trim
-        if pwm is None:
-            d1, d4 = ruddervators.update(t, dt, elev_us, rud_us)
-        c_roll, c_pitch, c_yaw = Ruddervators.moments(d1, d4, speed)
-        M_roll  += c_roll
-        M_pitch += c_pitch
-        M_yaw   += c_yaw
-
+        rud_us = rud_trim
+        pos, velocity, omega = ac.pos.copy(), ac.velocity.copy(), ac.omega.copy()
+        info = ac.step(dt, elev_us, rud_us, throttle)
+        if info is None:
+            break
+        speed = info["speed"]
         if step % log_every == 0:
             north, east, down = pos
             v_n, v_e = velocity[0], velocity[1]
+            pulses = ac.ruddervators.pulses
             log_rows.append([
-                round(t, 4), step, math.degrees(theta), launch_angle_deg, math.degrees(phi), roll_req,
+                round(ac.t, 4), step, math.degrees(theta), ac.launch_pitch_deg, math.degrees(phi), roll_req,
                 math.degrees(math.atan2(v_e, v_n)) % 360.0, math.hypot(v_n, v_e), -down,
-                ruddervators.pulses[0], ruddervators.pulses[1],
-                throttle_us,
+                pulses[0], pulses[1], 1000.0 + 1000.0 * throttle,
                 LAT0 + north / M_PER_DEG_LAT, LON0 + east / M_PER_DEG_LON,
                 roll_controller.kp, roll_controller.kd,
-                elev_us, rud_us, d1, d4, math.degrees(phi_dot), math.degrees(omega[2]),
-                math.degrees(beta), math.degrees(alpha), speed])
-
-        pdot  = (M_roll  - (datums.Izz - datums.Iyy) * omega[1] * omega[2]) / datums.Ixx
-        qdot  = (M_pitch - (datums.Ixx - datums.Izz) * omega[0] * omega[2]) / datums.Iyy
-        rdot  = (M_yaw   - (datums.Iyy - datums.Ixx) * omega[0] * omega[1]) / datums.Izz
-        omega = omega + np.array([pdot, qdot, rdot]) * dt
-
-        velocity = velocity + net_accel * dt
-        pos      = pos + velocity * dt
-
-        q = q + quat_derivative_wxyz(q, omega) * dt
-        q = normalize(q)
+                elev_us, rud_us, info["d1"], info["d4"], math.degrees(phi_dot), math.degrees(omega[2]),
+                math.degrees(info["beta"]), math.degrees(info["alpha"]), speed])
         step += 1
-
-        if pos[2] >= 0.0:          # reached the ground
-            if verbose:
-                print(f"ground contact at t = {t:.2f} s")
-            break
-
+    if ac.crashed and verbose:
+        print(f"ground contact at t = {ac.t:.2f} s")
     return log_rows
 
 

@@ -103,3 +103,59 @@ class RollAngleController:
 # Default test inputs
 roll_doublet    = Doublet(amplitude_us=100.0, start=2.0, width=0.5)     # open loop
 roll_step_cmd   = StepSequence([(2.0, 30.0), (6.0, 0.0), (10.0, -30.0), (14.0, 0.0)])
+
+
+# ---------------------------------------------------------------------------
+# Pilot-3 Stability Assist Mode (firmware attitude_level.hpp), for the live sim.
+# Sticks arrive as firmware channel offsets in us (+-500): `elev` is the
+# common slot (ch1, + = roll right), `rud` the differential slot (ch2,
+# + = push = nose down; a pull drives it negative).
+# ---------------------------------------------------------------------------
+STICK_FULL_US = 500.0
+
+# Firmware kDefaults (Pilot_3 HEAD 459628f), same field names.
+LEVELER_DEFAULTS = {
+    "pitch_kp": 3.0, "roll_kp": 1.5,        # us per deg
+    "pitch_kd": 0.2, "roll_kd": 0.15,       # us per deg/s of Euler rate
+    "pitch_ff": 0.3, "roll_ff": 0.2,        # normalized-stick fraction at level
+    "pitch_sign": -1.0, "roll_sign": 1.0,
+    "max_pitch_deg": 20.0, "max_roll_deg": 30.0,
+    "deadband_us": 30.0, "max_output_us": 250.0,
+    "trim_pitch_deg": 6.0,                  # angle held with centered sticks (+ = nose up)
+    "trim_pitch_us": 125.0,                 # pitch subtrim after the loop, all modes (+ = nose up)
+}
+
+
+def stick_norm(c, stick_offset_us, reference_angle_deg):
+    """Stick offset (us) -> [-1, 1]: deadband, then the soft-P-shaped expo."""
+    mag = abs(stick_offset_us)
+    if mag <= c["deadband_us"]:
+        return 0.0
+    n = min((mag - c["deadband_us"]) / (STICK_FULL_US - c["deadband_us"]), 1.0)
+    soft = SOFT_CENTER_DEG / reference_angle_deg
+    n = (1.0 + soft) * n * n / (n + soft)
+    return -n if stick_offset_us < 0 else n
+
+
+def _track(c, stick_offset_us, angle_deg, rate_dps, max_angle_deg, sign, kp, kd, ff,
+           trim_deg, reference_angle_deg):
+    stick = stick_norm(c, stick_offset_us, reference_angle_deg)
+    request_deg = sign * stick * max_angle_deg + trim_deg
+    taper = float(np.clip(1.0 - abs(angle_deg) / max_angle_deg, 0.0, 1.0)) if max_angle_deg > 0 else 0.0
+    out = (-sign * (soft_p(kp, angle_deg - request_deg) + kd * rate_dps)
+           + ff * stick * STICK_FULL_US * taper)
+    return float(np.clip(out, -c["max_output_us"], c["max_output_us"])), request_deg
+
+
+def sam(c, elev_stick_us, rud_stick_us, roll_deg, pitch_deg, roll_rate_dps, pitch_rate_dps):
+    """One firmware tick of Stability Assist Mode (SAM, CH6): sticks become
+    roll/pitch angle requests (centered sticks: wings level, pitch at
+    trim_pitch_deg), then the pitch subtrim is applied, as in main.cpp.
+    Returns (elev_us, rud_us, roll_target_deg, pitch_target_deg)."""
+    rud, pitch_t = _track(c, rud_stick_us, pitch_deg, pitch_rate_dps, c["max_pitch_deg"],
+                          c["pitch_sign"], c["pitch_kp"], c["pitch_kd"], c["pitch_ff"],
+                          c["trim_pitch_deg"], LEVELER_DEFAULTS["max_pitch_deg"])
+    elev, roll_t = _track(c, elev_stick_us, roll_deg, roll_rate_dps, c["max_roll_deg"],
+                          c["roll_sign"], c["roll_kp"], c["roll_kd"], c["roll_ff"],
+                          0.0, LEVELER_DEFAULTS["max_roll_deg"])
+    return elev, rud - c["trim_pitch_us"], roll_t, pitch_t

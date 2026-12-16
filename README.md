@@ -1,9 +1,8 @@
 # SimpleAircraftSim
 
-Rigid-body simulation of a small Y-tail (canted ruddervator) aircraft, built to
-replay Pilot-3 blackbox logs: the logged servo and motor pulses (S1, S4, S2)
-drive the virtual airframe, so simulated and observed flights can be compared
-with the same tools.
+Rigid-body simulation of a small Y-tail (canted ruddervator) aircraft. Fly it
+live with a gamepad under the Pilot-3 firmware's Stability Assist Mode (SAM),
+or run scripted batch tests that write Pilot-3-format blackbox CSVs.
 
 ## Files
 
@@ -12,30 +11,47 @@ with the same tools.
 | `SimpleCalculator.py` | Geometry in, stability derivatives out. Single source for every derived aero value, the mass-property estimate and Cm0. Airframe presets: `foamfly` (default) and `glassbox`. |
 | `SimpleDatums.py` | Re-exports the calculator's values plus sim-only constants (stall, drag, servo chain). |
 | `SimpleActuators.py` | Firmware mix, servo model (50 Hz frame, slew limit, lag), tail control moments. |
-| `SimpleControls.py` | Speed controller, firmware roll-angle law, test inputs. |
-| `SimpleModel.py` | 6-DOF sim (200 Hz). Synthetic modes 1-3, or logged-PWM replay. |
-| `replay_flight.py` | Replays a Pilot-3 blackbox CSV and renders observed vs simulated. |
+| `SimpleControls.py` | Speed controller, firmware SAM port (stick expo, soft-P, Euler-rate D, feedforward, pitch subtrim), test inputs. |
+| `SimpleModel.py` | 6-DOF sim: `Aircraft.step()` at 100 Hz, plus scripted modes 1-3. |
+| `fly.py`, `fly.html` | Live flight: real-time physics server + Three.js page, gamepad via the browser's Gamepad API. |
 | `fit_lateral.py` | Lateral-derivative fitting against logs. |
 | `pilot3_flight_page.py`, `pilot3_flight_gif.py` | Interactive page and GIF renderers shared with real flight logs. |
 | `animation_aircraft.obj` | Foamfly mesh used by the GIF renderer. |
+| `glassbox_aircraft.obj` | Glass Box mesh (Onshape export), the live sim's default. |
 | `docs/yaw_to_roll_derivation.tex` | Derivation of how ruddervator yaw becomes roll, incl. the control-power (k_yaw, k_pitch) formulation. |
 
 ## Usage
 
 ```
+python fly.py                                           # fly Glass Box live (opens the browser)
+python fly.py --airframe foamfly --model animation_aircraft.obj --model-frame animation
 python SimpleCalculator.py                              # Foamfly derivative table
 SIM_AIRFRAME=glassbox python SimpleCalculator.py        # Glass Box
 python SimpleModel.py --mode 2 --page                   # closed-loop roll steps
-python replay_flight.py pilot3_blackbox_23.csv --airframe glassbox
 ```
+
+### Live controls (PS4 DualShock / standard gamepad, Mode 2)
+
+| Input | Action |
+|---|---|
+| Right stick X / Y | Roll / pitch angle request (SAM; push = nose down) |
+| R2 | Throttle |
+| D-pad up / down | SAM pitch trim +/- 0.5 deg |
+| Triangle | Camera: ground pilot / chase |
+| Options | Reset (also 2 s after a crash) |
+
+Keyboard fallback: arrows, W/S throttle, `[` `]` trim, C camera, R reset. Press a
+gamepad button on the page once so the browser exposes the pad. Starts 10 m up
+at 10 m/s, heading north. Needs `aiohttp`; the page loads Three.js from a CDN.
 
 Pilot-3 logs are flown on **Glass Box**; Foamfly's preset matches the published
 datum table.
 
 ## Status (2026-12-16)
 
-The replay matches observed pitch and mean speed reasonably, but rolls about
-3x slower than the real aircraft. Yaw-to-roll signs are verified. Geometry,
+Replaying flight 23 (since removed) matched observed pitch and mean speed
+reasonably, but the sim rolled about 3x slower than the real aircraft, so SAM
+levels the wings far more sluggishly in the sim than in flight. Yaw-to-roll signs are verified. Geometry,
 inertia and dihedral changes each move roll by only tens of percent. Open
 candidates: actual surface throw (to be measured), propwash over the tail
 (pusher), the panels' direct roll moment, and weathervane stiffness. Inertias
