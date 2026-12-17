@@ -117,12 +117,12 @@ STICK_FULL_US = 500.0
 LEVELER_DEFAULTS = {
     "pitch_kp": 3.0, "roll_kp": 1.5,        # us per deg
     "pitch_kd": 0.2, "roll_kd": 0.15,       # us per deg/s of Euler rate
-    "pitch_ff": 0.3, "roll_ff": 0.2,        # normalized-stick fraction at level
+    "pitch_ff": 0.3, "roll_ff": 0.3,        # normalized-stick fraction at level
     "pitch_sign": -1.0, "roll_sign": 1.0,
     "max_pitch_deg": 20.0, "max_roll_deg": 30.0,
     "deadband_us": 30.0, "max_output_us": 250.0,
-    "trim_pitch_deg": 6.0,                  # angle held with centered sticks (+ = nose up)
-    "trim_pitch_us": 125.0,                 # pitch subtrim after the loop, all modes (+ = nose up)
+    "trim_pitch_deg": 3.0,                  # angle held with centered sticks (+ = nose up)
+    "trim_pitch_us": 100.0,                 # pitch subtrim after the loop, all modes (+ = nose up)
 }
 
 

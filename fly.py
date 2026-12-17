@@ -8,8 +8,7 @@ sticks and state with this process over a local websocket.
 Controls (Mode 2, like the transmitter):
     Right stick X     roll request   (ch1, common slot)
     Right stick Y     pitch request  (ch2; push = nose down)
-    R2 (analog)       throttle
-    D-pad up/down     SAM pitch trim +/- 0.5 deg
+    D-pad up/down     latching throttle (hold to adjust, release to keep setting)
     Triangle          camera: ground pilot / chase
     Options           reset (also automatic 2 s after a crash)
 Keyboard fallback: arrows = sticks, W/S = throttle, [ / ] = trim, C = camera, R = reset.
@@ -99,7 +98,8 @@ class LiveSim:
         np = self.np
         ac = self.ac
         R_ned_body = ac.attitude.as_matrix()
-        Mx = self.three_from_ned @ R_ned_body @ self.body_from_mesh * self.mesh_scale
+        R_three_body = self.three_from_ned @ R_ned_body
+        Mx = R_three_body @ self.body_from_mesh * self.mesh_scale
         T = self.three_from_ned @ ac.pos - Mx @ self.mesh_cg
         m4 = np.eye(4)
         m4[:3, :3] = Mx
@@ -111,6 +111,8 @@ class LiveSim:
             "type": "state",
             "matrix": m4.T.ravel().round(5).tolist(),        # column-major for THREE.Matrix4
             "pos": (self.three_from_ned @ ac.pos).round(3).tolist(),
+            "right": R_three_body[:, 1].round(5).tolist(),
+            "up": (-R_three_body[:, 2]).round(5).tolist(),
             "t": round(ac.t, 2),
             "alt": round(-ac.pos[2], 2),
             "speed": round(L.get("speed", 0.0), 2),

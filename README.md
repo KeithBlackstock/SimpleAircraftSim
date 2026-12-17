@@ -35,8 +35,7 @@ python SimpleModel.py --mode 2 --page                   # closed-loop roll steps
 | Input | Action |
 |---|---|
 | Right stick X / Y | Roll / pitch angle request (SAM; push = nose down) |
-| R2 | Throttle |
-| D-pad up / down | SAM pitch trim +/- 0.5 deg |
+| D-pad up / down | Latching throttle (hold to adjust, release to keep setting) |
 | Triangle | Camera: ground pilot / chase |
 | Options | Reset (also 2 s after a crash) |
 

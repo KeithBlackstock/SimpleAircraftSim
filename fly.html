@@ -44,7 +44,7 @@
   <div id="pad">No gamepad: press any button on it (keyboard works meanwhile)</div>
 </div>
 <div id="banner">CRASHED · resetting</div>
-<div id="help">Right stick: roll / pitch · R2: throttle · D-pad ↑↓: pitch trim · △: camera · Options: reset
+<div id="help">Right stick: roll / pitch · D-pad ↑↓: throttle (hold to adjust) · △: camera · Options: reset
   &nbsp;|&nbsp; Keys: arrows, W/S throttle, [ ] trim, C camera, R reset</div>
 
 <script type="module">
@@ -110,26 +110,96 @@ new OBJLoader().load("/model.obj", (obj) => {
   plane.add(obj);
 });
 
-// Ground shadow and trail
+// Ground shadow and speed-colored wing-attitude ribbon
 const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.35, 24),
   new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3, depthWrite: false }));
 shadow.rotation.x = -Math.PI / 2;
 scene.add(shadow);
-const TRAIL = 400;
-const trailPos = new Float32Array(TRAIL * 3);
-const trailGeo = new THREE.BufferGeometry();
-trailGeo.setAttribute("position", new THREE.BufferAttribute(trailPos, 3));
-trailGeo.setDrawRange(0, 0);
-const trail = new THREE.Line(trailGeo, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55 }));
-trail.frustumCulled = false;
-scene.add(trail);
+const TRAIL = 600, FADE = 150, RIBBON_HALF_WIDTH = 0.25; // 10 s / 2.5 s at 60 Hz; 0.50 m span
+const trailPos = new Float32Array(TRAIL * 3);             // center history also guides the chase camera
+const ribbonPos = new Float32Array(TRAIL * 2 * 3);
+const ribbonColor = new Float32Array(TRAIL * 2 * 4);
+const ribbonGeo = new THREE.BufferGeometry();
+ribbonGeo.setAttribute("position", new THREE.BufferAttribute(ribbonPos, 3));
+ribbonGeo.setAttribute("color", new THREE.BufferAttribute(ribbonColor, 4));
+const ribbonIndex = [];
+for (let i = 1; i < TRAIL; i++) {
+  const left = 2 * (i - 1), right = left + 1, nextLeft = 2 * i, nextRight = nextLeft + 1;
+  ribbonIndex.push(left, right, nextLeft, right, nextRight, nextLeft);
+}
+ribbonGeo.setIndex(ribbonIndex);
+ribbonGeo.setDrawRange(0, 0);
+const ribbon = new THREE.Mesh(ribbonGeo, new THREE.MeshBasicMaterial({
+  vertexColors: true, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false
+}));
+ribbon.frustumCulled = false;
+ribbon.renderOrder = 1;
+scene.add(ribbon);
+
+const edgePos = [new Float32Array(TRAIL * 3), new Float32Array(TRAIL * 3)];
+const edgeColor = [new Float32Array(TRAIL * 4), new Float32Array(TRAIL * 4)];
+const edgeGeos = edgePos.map((positions, i) => {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute("color", new THREE.BufferAttribute(edgeColor[i], 4));
+  geometry.setDrawRange(0, 0);
+  return geometry;
+});
+for (const geometry of edgeGeos) {
+  const edge = new THREE.Line(geometry, new THREE.LineBasicMaterial({
+    vertexColors: true, transparent: true, depthWrite: false
+  }));
+  edge.frustumCulled = false;
+  edge.renderOrder = 2;
+  scene.add(edge);
+}
+const speedLow = new THREE.Color("#3b4cc0"), speedMid = new THREE.Color("#dddddd");
+const speedHigh = new THREE.Color("#b40426"), underside = new THREE.Color("#9e9e9e");
+const edgeBlue = new THREE.Color("#0b4f8a"), sampleColor = new THREE.Color();
 let trailN = 0;
-function pushTrail(p) {
+function clearTrail() {
+  trailN = 0;
+  ribbonGeo.setDrawRange(0, 0);
+  for (const geometry of edgeGeos) geometry.setDrawRange(0, 0);
+}
+function pushTrail(p, right, up, speed) {
   if (trailN < TRAIL) trailN++;
   trailPos.copyWithin(3, 0, (TRAIL - 1) * 3);
+  ribbonPos.copyWithin(6, 0, (TRAIL - 1) * 6);
+  ribbonColor.copyWithin(8, 0, (TRAIL - 1) * 8);
   trailPos[0] = p[0]; trailPos[1] = p[1]; trailPos[2] = p[2];
-  trailGeo.attributes.position.needsUpdate = true;
-  trailGeo.setDrawRange(0, trailN);
+
+  const t = THREE.MathUtils.clamp((speed - 4) / 11, 0, 1);
+  if (up[1] < 0) sampleColor.copy(underside);
+  else if (t < 0.5) sampleColor.lerpColors(speedLow, speedMid, t * 2);
+  else sampleColor.lerpColors(speedMid, speedHigh, (t - 0.5) * 2);
+  for (let side = 0; side < 2; side++) {
+    edgePos[side].copyWithin(3, 0, (TRAIL - 1) * 3);
+    edgeColor[side].copyWithin(4, 0, (TRAIL - 1) * 4);
+    const sign = side === 0 ? -1 : 1;
+    for (let axis = 0; axis < 3; axis++) {
+      const v = p[axis] + sign * RIBBON_HALF_WIDTH * right[axis];
+      ribbonPos[side * 3 + axis] = v;
+      edgePos[side][axis] = v;
+    }
+    sampleColor.toArray(ribbonColor, side * 4);
+    edgeBlue.toArray(edgeColor[side], 0);
+  }
+  for (let i = 0; i < trailN; i++) {
+    const alpha = Math.min(1, (trailN - 1 - i) / FADE);
+    for (let side = 0; side < 2; side++) {
+      ribbonColor[(i * 2 + side) * 4 + 3] = alpha;
+      edgeColor[side][i * 4 + 3] = alpha;
+    }
+  }
+  ribbonGeo.attributes.position.needsUpdate = true;
+  ribbonGeo.attributes.color.needsUpdate = true;
+  ribbonGeo.setDrawRange(0, Math.max(0, trailN - 1) * 6);
+  for (let side = 0; side < 2; side++) {
+    edgeGeos[side].attributes.position.needsUpdate = true;
+    edgeGeos[side].attributes.color.needsUpdate = true;
+    edgeGeos[side].setDrawRange(0, trailN);
+  }
 }
 
 // ---------- link ----------
@@ -141,7 +211,7 @@ function connect() {
     const d = JSON.parse(ev.data);
     if (d.type === "hello") $("title").textContent = `SimpleAircraftSim · ${d.airframe} ${d.mass_g} g · SAM`;
     else if (d.type === "state") {
-      if (state && d.t < state.t) { trailN = 0; trailGeo.setDrawRange(0, 0); }
+      if (state && d.t < state.t) clearTrail();
       state = d;
     }
   };
@@ -152,7 +222,7 @@ const send = (o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o));
 
 // ---------- input ----------
 const keys = new Set();
-let kbThrottle = 0, camMode = "pilot";
+let latchedThrottle = 0, camMode = "pilot";
 const prevButtons = {};
 window.addEventListener("keydown", (e) => {
   keys.add(e.key);
@@ -169,27 +239,26 @@ const dz = (v, d = 0.06) => (Math.abs(v) < d ? 0 : Math.sign(v) * (Math.abs(v) -
 function readInput(dtSec) {
   const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
   const pad = pads.find((p) => p.mapping === "standard") || pads[0];
-  let roll = 0, pitch = 0, throttle;
+  let roll = 0, pitch = 0;
   if (pad) {
     $("pad").textContent = pad.id.slice(0, 48);
     roll = dz(pad.axes[2] || 0);
     pitch = -dz(pad.axes[3] || 0);                 // push forward = + = nose down (ch2)
-    throttle = pad.buttons[7] ? pad.buttons[7].value : 0;
-    const edge = (i, fn) => { const b = !!(pad.buttons[i] && pad.buttons[i].pressed); if (b && !prevButtons[i]) fn(); prevButtons[i] = b; };
-    edge(12, () => send({ type: "trim", delta: 0.5 }));
-    edge(13, () => send({ type: "trim", delta: -0.5 }));
+    const pressed = (i) => !!(pad.buttons[i] && pad.buttons[i].pressed);
+    if (pressed(12)) latchedThrottle = Math.min(1, latchedThrottle + 0.6 * dtSec);
+    if (pressed(13)) latchedThrottle = Math.max(0, latchedThrottle - 0.6 * dtSec);
+    const edge = (i, fn) => { const b = pressed(i); if (b && !prevButtons[i]) fn(); prevButtons[i] = b; };
     edge(3, toggleCam);
     edge(9, () => send({ type: "reset" }));
   }
-  // Keyboard adds on top (and owns throttle when no pad is present)
+  // Keyboard and D-pad adjust the same persistent throttle setting.
   if (keys.has("ArrowLeft")) roll -= 1;
   if (keys.has("ArrowRight")) roll += 1;
   if (keys.has("ArrowUp")) pitch += 1;
   if (keys.has("ArrowDown")) pitch -= 1;
-  if (keys.has("w") || keys.has("W")) kbThrottle = Math.min(1, kbThrottle + 0.6 * dtSec);
-  if (keys.has("s") || keys.has("S")) kbThrottle = Math.max(0, kbThrottle - 0.6 * dtSec);
-  if (throttle === undefined || kbThrottle > throttle) throttle = kbThrottle;
-  return { roll: Math.max(-1, Math.min(1, roll)), pitch: Math.max(-1, Math.min(1, pitch)), throttle };
+  if (keys.has("w") || keys.has("W")) latchedThrottle = Math.min(1, latchedThrottle + 0.6 * dtSec);
+  if (keys.has("s") || keys.has("S")) latchedThrottle = Math.max(0, latchedThrottle - 0.6 * dtSec);
+  return { roll: Math.max(-1, Math.min(1, roll)), pitch: Math.max(-1, Math.min(1, pitch)), throttle: latchedThrottle };
 }
 
 // ---------- loop ----------
@@ -208,7 +277,7 @@ function frame(now) {
     const s = 1 + Math.max(0, p[1]) * 0.02;
     shadow.scale.set(s, s, s);
     shadow.material.opacity = Math.max(0.06, 0.35 - p[1] * 0.006);
-    if (state.t !== lastTrailT) { pushTrail(p); lastTrailT = state.t; }
+    if (state.t !== lastTrailT) { pushTrail(p, state.right, state.up, state.speed); lastTrailT = state.t; }
 
     if (camMode === "pilot") {
       camera.position.copy(PILOT);
