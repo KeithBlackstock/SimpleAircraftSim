@@ -13,7 +13,7 @@ g   = 9.81   # m/s^2
 # --- Geometry and aero derivatives: computed in SimpleCalculator ---
 # Edit geometry there, not here; these names are re-exported for the sim.
 from SimpleCalculator import (                                   # noqa: E402
-    AIRFRAME, mass, Ixx, Iyy, Izz, Z_CP, wing_area, b, MAC, AR, lambda_taper,
+    AIRFRAME, mass, Ixx, Iyy, Izz, Z_CP, wing_area, b, MAC, AR, lambda_taper, Lambda_LE_deg,
     Gamma_deg, Gamma_eff_deg, l_t,
     Cl_alpha, Cm_alpha, Cm_q, Cm0, alpha_0_deg,
     Cn_beta, Cn_r, Cl_p, Cn_p, Cl_r, C_V, a_v, CY_beta, Cl_beta,
@@ -22,7 +22,6 @@ from SimpleCalculator import (                                   # noqa: E402
     tail_area, tail_surface_area, tail_cant_deg, tail_tau,
 )
 tail_lift_slope = a_v     # rad^-1 per panel (same AR basis as a_v)
-Lambda_deg      = 1.0     # leading-edge sweep (deg, ~1); not used by the calculator
 
 # --- Stall / drag (sim-only) ---
 # Lift curve: linear, smoothstep-blended into Cl_max over the last
@@ -40,8 +39,10 @@ alpha_post_stall_deg = 25.0
 # is what damps roll once a wing is stalled; with lift alone it collapses at
 # high alpha and a departure spins up freely. Below alpha_stall nothing changes.
 # CN90 ~1.2 is the textbook value for a flat plate of this aspect ratio, ~2.0
-# for 2D; 1.5 splits it (1.8 matched the real logs' peak roll rates best).
-CN90                 = 1.5
+# for 2D. Replaying the user's stall logs, 1.5 gave 4 snap rolls ~1 s apart
+# and 2.0 one wing-over; 1.8 chosen by feel in the live sim (also the value
+# that best matched the real logs' peak roll rates earlier).
+CN90                 = 1.8
 alpha_flatplate_deg  = 30.0
 k_drag          = 0.005   # lumped drag coefficient
 

@@ -43,6 +43,7 @@ wing_area     = 0.0404    # m^2
 MAC           = 0.0854    # m, mean aerodynamic chord
 b             = 0.535     # m, wingspan
 lambda_taper  = 1.0       # taper ratio
+Lambda_LE_deg = 1.0       # leading-edge sweep (deg)                     [site: ~1]
 e_span        = 0.934     # span efficiency                              [fit: Cl_alpha = 4.826]
 Gamma_deg     = 2.0       # geometric dihedral (deg)
 Gamma_eff_deg = 4.5       # effective dihedral incl. side force above the CG (deg)
@@ -51,6 +52,8 @@ alpha_0_deg    = -5.239   # zero-lift AoA (deg), from airfoil polar
 alpha_trim_deg = 3.0      # trim AoA (deg)
 Cl_max         = 1.37     # max lift coefficient (from V_stall)
 CG_frac        = 0.330    # CG as fraction of MAC                        [fit: SM = 8 %]
+CG_from_root_le = None    # m, CG behind the root leading edge; if set, replaces
+                          # CG_frac (the MAC sits y_mac*tan(sweep) behind the root)
 
 # Tail (two canted ruddervator panels + single ventral fin)
 l_t              = 0.180      # m, tail moment arm                        [mesh; published 0.205]
@@ -98,6 +101,14 @@ PRESETS = {
         "wing_area":        0.050,       # m^2                                  [user estimate]
         "b":                0.497,       # m, wingspan                          [mesh]
         "MAC":              0.050 / 0.497,  # m, mean chord S/b
+        # Planform trial values until measured (Foamfly's site values, taper ~1
+        # and sweep ~1 deg, felt right in pitch; the CAD wing suggests ~3.1 deg
+        # LE sweep and taper ~0.88).
+        "lambda_taper":     0.9,         #                                      [user, trial]
+        "Lambda_LE_deg":    2.0,         # deg                                  [user, trial]
+        # CG 33.2 mm behind the root LE (user: about right, 2026-12-17); with
+        # the sweep that is ~0.31 MAC, not 0.33.
+        "CG_from_root_le":  0.0332,      # m                                    [user]
         "l_t":              0.192,       # m, CG (0.33 MAC) to panel 1/4-chord  [mesh]
         "tail_panel_area":  0.00634,     # m^2, one panel (39.2 fixed + 24.2 movable cm^2) [mesh]
         "tail_span":        0.1035,      # m, one panel's span                  [mesh]
@@ -127,6 +138,13 @@ AIRFRAME = os.environ.get("SIM_AIRFRAME", "foamfly").strip().lower()
 if AIRFRAME not in PRESETS:
     raise ValueError(f"SIM_AIRFRAME={AIRFRAME!r}: choose one of {', '.join(PRESETS)}")
 globals().update(PRESETS[AIRFRAME])
+
+# CG given from the root leading edge: the MAC's leading edge sits
+# y_mac * tan(sweep) behind the root (y_mac for a linearly tapered wing).
+y_mac = (b / 6) * (1 + 2 * lambda_taper) / (1 + lambda_taper)
+x_mac_le = y_mac * math.tan(math.radians(Lambda_LE_deg))
+if CG_from_root_le is not None:
+    CG_frac = (CG_from_root_le - x_mac_le) / MAC
 
 # ========== Mass properties (estimate) ==========
 # Body axes x fwd / y right / z down. Wing: uniform along span and chord.
@@ -263,7 +281,9 @@ def main():
     print(f"  tail_tau           = {tail_tau:.3f}")
     print(f"  d_eps/d_alpha      = {d_eps_d_alpha:.3f}")
     print(f"  x_np / MAC         = {x_np:.4f}")
-    print(f"  CG / MAC           = {CG_frac:.4f}")
+    print(f"  CG / MAC           = {CG_frac:.4f}"
+          + (f"  ({CG_from_root_le * 1000:.1f} mm behind the root LE; MAC LE {x_mac_le * 1000:.1f} mm behind it)"
+             if CG_from_root_le is not None else ""))
     print(f"  SM / MAC           = {SM:.4f}")
     print(f"  Tail area          = {tail_area * 1e4:.1f} cm^2 total, {tail_surface_area * 1e4:.1f} cm^2 movable")
     print(f"  Vertical projection= {tail_area_vert * 1e4:.1f} cm^2 (ventral {ventral_area * 1e4:.1f})")
