@@ -82,6 +82,37 @@ def lift_coefficient_alpha(alpha):
         return cl_linear + weight * (cl_peak - cl_linear)
 
 
+def wing_panels(v_body, omega):
+    """Two-panel wing (datums.wing_model == "panels"). Each half-wing sees its
+    own airflow: the body velocity plus omega x r at its flow station y_v, so
+    yaw rate speeds the outer panel and slows the inner one, and roll rate
+    changes each panel's alpha. Dihedral tilts each panel's normal, so
+    sideslip changes alpha too. Each panel's alpha goes through the lift curve;
+    its lift (perpendicular to the in-plane local flow, so it tilts with the
+    local alpha) acts at the panel's area centroid y_m.
+    Returns (force, moment) in body axes (N, N*m) and (cl_left, cl_right)."""
+    gamma = math.radians(datums.Gamma_deg)
+    sg, cg = math.sin(gamma), math.cos(gamma)
+    x_hat = np.array([1.0, 0.0, 0.0])
+    half_area = 0.5 * datums.wing_area
+    force, moment, cls = np.zeros(3), np.zeros(3), []
+    for s in (-1.0, 1.0):                                   # left, right
+        n_hat = np.array([0.0, s * sg, cg])                 # panel normal, body-down side
+        v_loc = v_body + np.cross(omega, [0.0, s * datums.panel_y_v, 0.0])
+        u, w = float(v_loc @ x_hat), float(v_loc @ n_hat)   # in-plane flow (spanwise dropped)
+        v2 = u * u + w * w
+        if v2 < 1e-9:
+            cls.append(0.0)
+            continue
+        cl = lift_coefficient_alpha(math.atan2(w, u))
+        lift_dir = (w * x_hat - u * n_hat) / math.sqrt(v2)  # perpendicular to the flow, "up"
+        f = 0.5 * datums.rho * v2 * half_area * cl * lift_dir
+        force += f
+        moment += np.cross([0.0, s * datums.panel_y_m, 0.0], f)
+        cls.append(cl)
+    return force, moment, tuple(cls)
+
+
 def propwash_dv(u, thrust):
     """Far-wake slipstream increment (m/s, along body x) for forward body
     speed u and thrust T, from actuator-disk momentum theory."""
@@ -195,29 +226,42 @@ class Aircraft:
         thrust = datums.thrust * throttle
         thrust_accel = (thrust / mass) * forward_vec
         drag_vec = -normalize(self.velocity) * (datums.k_drag * speed ** 2) / mass
-        cl = lift_coefficient_alpha(alpha)
-        lift_dir = normalize(np.cross(right_vec, normalize(self.velocity)))
-        if np.linalg.norm(lift_dir) < 1e-6:
-            lift_dir = -down_vec
-        lift_vec = lift_dir * (0.5 * rho * speed ** 2 * wing_area * cl / mass)
-        net_accel = thrust_accel + drag_vec + lift_vec + np.array([0.0, 0.0, datums.g])
-
-        # --- Aerodynamic moments (nondimensional-derivative model) ---
         omega = self.omega
         q_dyn = 0.5 * rho * speed ** 2
         b2V, c2V = b / (2.0 * speed), MAC / (2.0 * speed)
-        # Roll due to sideslip = wing dihedral (Cl_beta) + side force acting
-        # Z_CP above the CG (CY_beta * Z_CP / b). The side force itself is
-        # not applied as a translational force (not modeled yet).
-        Cl_beta_total = datums.Cl_beta + datums.CY_beta * datums.Z_CP / b
-        M_roll  = q_dyn * wing_area * b * (Cl_beta_total * beta
-                                           + datums.Cl_p * b2V * omega[0] + datums.Cl_r * b2V * omega[2])
+        if datums.wing_model == "panels":
+            F_wing, M_wing, cl_panels = wing_panels(v_rel_body, omega)
+            lift_vec = attitude.apply(F_wing) / mass
+            cl = 0.5 * (cl_panels[0] + cl_panels[1])
+        else:
+            cl = lift_coefficient_alpha(alpha)
+            lift_dir = normalize(np.cross(right_vec, normalize(self.velocity)))
+            if np.linalg.norm(lift_dir) < 1e-6:
+                lift_dir = -down_vec
+            lift_vec = lift_dir * (0.5 * rho * speed ** 2 * wing_area * cl / mass)
+            cl_panels = (cl, cl)
+        net_accel = thrust_accel + drag_vec + lift_vec + np.array([0.0, 0.0, datums.g])
+
+        # --- Aerodynamic moments ---
+        # Roll due to sideslip from the side force acting Z_CP above the CG
+        # (CY_beta * Z_CP / b). The side force itself is not applied as a
+        # translational force (not modeled yet).
+        Cl_beta_side = datums.CY_beta * datums.Z_CP / b
+        M_roll  = q_dyn * wing_area * b * Cl_beta_side * beta
+        M_yaw   = q_dyn * wing_area * b * (datums.Cn_beta * beta + datums.Cn_r * b2V * omega[2])
+        if datums.wing_model == "panels":
+            # Wing dihedral, roll damping, roll due to yaw rate and adverse
+            # yaw from roll rate all come from the two panels.
+            M_roll += M_wing[0]
+            M_yaw  += M_wing[2]
+        else:
+            M_roll += q_dyn * wing_area * b * (datums.Cl_beta * beta + datums.Cl_p * b2V * omega[0]
+                                               + datums.Cl_r * b2V * omega[2])
+            M_yaw  += q_dyn * wing_area * b * datums.Cn_p * b2V * omega[0]
         M_pitch = q_dyn * wing_area * MAC * (datums.Cm0 + datums.Cm_alpha * alpha
                                              + datums.Cm_q * c2V * omega[1])
         # Thrust line h_T above the CG (axial component): nose-down moment.
         M_pitch -= thrust * math.cos(math.radians(datums.phi_T_deg)) * datums.h_T
-        M_yaw   = q_dyn * wing_area * b * (datums.Cn_beta * beta
-                                           + datums.Cn_r * b2V * omega[2] + datums.Cn_p * b2V * omega[0])
         M_roll  += roll_impulse.update(t)
         M_pitch += pitch_impulse.update(t)
         M_yaw   += yaw_impulse.update(t)
@@ -231,6 +275,7 @@ class Aircraft:
         M_yaw += c_yaw
 
         info = {"alpha": alpha, "beta": beta, "speed": speed, "d1": d1, "d4": d4,
+                "cl_left": cl_panels[0], "cl_right": cl_panels[1],
                 "thrust": thrust, "throttle": throttle, "tail_speed": v_tail}
 
         Ixx, Iyy, Izz = datums.Ixx, datums.Iyy, datums.Izz

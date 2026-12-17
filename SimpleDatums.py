@@ -29,6 +29,25 @@ alpha_stall_deg = 15.0
 stall_blend_deg = 10.0
 k_drag          = 0.005   # lumped drag coefficient
 
+# --- Wing model (sim-only) ---
+# "panels": left and right half-wings, each with its own local airflow
+# (forward speed + omega x r, so yaw rate speeds the outer wing and slows the
+# inner; roll rate and sideslip-through-dihedral change each panel's alpha),
+# run through the lift curve. Replaces the dihedral part of Cl_beta, Cl_p,
+# Cl_r and Cn_p, and follows the instantaneous CL, including stall.
+# "derivatives": the old linear lumped model (constants at alpha_trim).
+import os as _os                                                 # noqa: E402
+wing_model = _os.environ.get("SIM_WING_MODEL", "panels").strip().lower()
+if wing_model not in ("panels", "derivatives"):
+    raise ValueError(f"SIM_WING_MODEL={wing_model!r}: choose panels or derivatives")
+# Two panels need two spanwise stations so linear strip theory comes out exact
+# for the planform (taper lambda, chord linear in span): each panel's lift acts
+# at the half-span area centroid y_m (sets Cl_beta), and its local flow is
+# sampled at y_v = int(c y^2)/int(c y), so the rate terms go as y_m * y_v =
+# int(c y^2)/int(c), as strips would. Rectangular: y_m = b/4, y_v = b/3.
+panel_y_m = (b / 2) * (1 + 2 * lambda_taper) / (3 * (1 + lambda_taper))
+panel_y_v = (b / 2) * (1 + 3 * lambda_taper) / (2 * (1 + 2 * lambda_taper))
+
 # --- Propwash over the tail (crude, sim-only) ---
 # Pusher prop just ahead of the ruddervators: actuator-disk momentum theory
 # gives the fully developed slipstream increment v_w = sqrt(u^2 + 2T/(rho*A)) - u,
