@@ -121,3 +121,26 @@ servo_rate_dps      = 600.0   # slew limit, deg/s at the surface (micro servo, l
 servo_tau_s         = 0.015   # first-order settling after the slew limit
 servo_min_us        = 1000.0
 servo_max_us        = 2000.0
+
+# --- Surface map (servo position -> effective deflection) ---
+# "bench":  3-point slew map from surface angles observed in SAM on a level
+#           bench (user, 2026-12-17): neutral 15 deg, full up 20, full down 0.
+#           Applied to each panel's own travel, interpolated linearly between
+#           those points (and straight on past them); panel deflection =
+#           angle - bench_neutral_deg (+ = trailing edge up). Pitch (both
+#           panels together) gets the +5/-15 deg asymmetry; yaw (one panel up,
+#           one down) stays symmetric but also pitches the nose down (the
+#           down-going panel moves 3x faster). The tagged flight 24/26 logs'
+#           surface columns applied the map to the mix terms instead, so they
+#           match only for pure pitch (within ~0.5-1 deg rms overall).
+# "linear": the old map, surface_max_deg at +-servo_halfspan_us on each panel.
+surface_map       = "bench"
+bench_neutral_deg = 15.0
+bench_up_deg      = 20.0
+bench_down_deg    = 0.0
+# Per panel, in us of its servo pulse. Panel up = S4 increasing / S1
+# decreasing. Neutral sits at the SAM pitch trim: S4 = 1500 + 134.8 us,
+# S1 = 1500 - 134.8 us.
+bench_neutral_us   = 134.8
+bench_up_span_us   = 205.6     # neutral -> full up
+bench_down_span_us = 190.8     # neutral -> full down

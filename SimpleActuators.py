@@ -14,6 +14,38 @@ import math
 import numpy as np
 import SimpleDatums as datums
 
+if datums.surface_map not in ("bench", "linear"):
+    raise ValueError(f"surface_map={datums.surface_map!r}: choose bench or linear")
+
+
+def bench_panel(up_us):
+    """3-point slew map for one panel: pulse offset toward full up, measured
+    from 1500 us -> deflection from neutral, deg (+ = trailing edge up)."""
+    u = up_us - datums.bench_neutral_us
+    if u >= 0:
+        return (datums.bench_up_deg - datums.bench_neutral_deg) * u / datums.bench_up_span_us
+    return (datums.bench_neutral_deg - datums.bench_down_deg) * u / datums.bench_down_span_us
+
+
+def bench_map(s1_us, s4_us):
+    """Servo positions (us) -> panel deflections (d1, d4), deg, in the
+    convention of Ruddervators.effective (pitch = (d4 - d1)/2)."""
+    c = datums.servo_center_us
+    return -bench_panel(c - s1_us), bench_panel(s4_us - c)
+
+
+def pitch_deg_to_rud_us(pitch_deg):
+    """Pitch-slot command (rud_us) giving `pitch_deg` effective pitch
+    deflection through the active map, with no common. Both panels then sit
+    at the same up-offset dif = (S4-S1)/2 = -rud_us."""
+    if datums.surface_map == "linear":
+        return -pitch_deg * datums.servo_halfspan_us / datums.surface_max_deg
+    if pitch_deg >= 0:
+        u = pitch_deg * datums.bench_up_span_us / (datums.bench_up_deg - datums.bench_neutral_deg)
+    else:
+        u = pitch_deg * datums.bench_down_span_us / (datums.bench_neutral_deg - datums.bench_down_deg)
+    return -(datums.bench_neutral_us + u)
+
 
 class Servo:
     """One servo: 50 Hz frame sample-and-hold -> slew limit -> first-order lag."""
@@ -69,6 +101,12 @@ class Ruddervators:
         d1 = self.s1.step(dt)
         d4 = self.s4.step(dt)
         self.pulses = (self.s1.pulse_us, self.s4.pulse_us)
+        if datums.surface_map == "bench":
+            # The servo dynamics run in linear-map degrees; turn the servo
+            # positions back into equivalent pulses and map each panel.
+            to_us = datums.servo_halfspan_us / datums.surface_max_deg
+            d1, d4 = bench_map(datums.servo_center_us + d1 * to_us,
+                               datums.servo_center_us + d4 * to_us)
         return d1, d4
 
     @staticmethod

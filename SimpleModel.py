@@ -34,7 +34,7 @@ from SimpleControls import (
     roll_impulse, pitch_impulse, yaw_impulse,
     roll_doublet, roll_step_cmd,
 )
-from SimpleActuators import Ruddervators
+from SimpleActuators import Ruddervators, pitch_deg_to_rud_us
 
 HERE = Path(__file__).resolve().parent
 
@@ -170,8 +170,8 @@ def pitch_trim_us(speed, thrust):
     k = (q_tail * datums.tail_area * datums.tail_lift_slope * datums.tail_tau * datums.l_t
          * math.cos(math.radians(datums.tail_cant_deg)))          # N*m per rad of pitch deflection
     pitch_deg = math.degrees(-(m_aero + m_thrust) / k)
-    # Ruddervators.effective: pitch = (d4 - d1)/2 = -rud_us * surface_max/halfspan
-    return -pitch_deg * datums.servo_halfspan_us / datums.surface_max_deg
+    # Through the active surface map (linear: pitch = -rud_us * surface_max/halfspan).
+    return pitch_deg_to_rud_us(pitch_deg)
 
 
 dt = 0.01    # 100 Hz physics; servos still sample on their 50 Hz PWM frame

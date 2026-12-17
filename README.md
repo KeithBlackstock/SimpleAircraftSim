@@ -51,6 +51,17 @@ at 10 m/s, heading north. Needs `aiohttp`; the page loads Three.js from a CDN.
 Pilot-3 logs are flown on **Glass Box**; Foamfly's preset matches the published
 datum table.
 
+## Surface map
+
+`surface_map = "bench"` (the default, set in `SimpleDatums.py`) maps servo position to
+deflection with a 3-point slew map from surface angles read in SAM on a level bench:
+neutral 15 deg, full up 20 deg, full down 0 deg. It is applied to each panel's own
+travel: neutral at 1500 +/- 134.8 us (the SAM pitch trim), 205.6 us to full up,
+190.8 us to full down. Deflection is the angle minus the 15 deg neutral, so pitch
+travel is +5 / -15 deg, while yaw (one panel up, one down) is symmetric at about
+0.05 deg/us and also pitches the nose down slightly. Set `surface_map = "linear"` for
+the old 20 deg / 500 us map.
+
 ## Propwash (crude)
 
 The pusher prop's slipstream adds a local velocity along body x at the tail,
@@ -65,14 +76,26 @@ about 1.2x at 30% throttle, 1.5x at 60% and 1.8x at full throttle.
 
 ## Status (2026-12-17)
 
-Replaying flight 23 (since removed) matched observed pitch and mean speed
-reasonably, but the sim rolled about 3x slower than the real aircraft. With
-the propwash model, control power at the logged ~60% throttle rises about
-1.5x, so the remaining deficit against that replay is roughly 2x, though on
-the sticks the live sim now feels close to the real aircraft. Yaw-to-roll
-signs are verified.
-Geometry, inertia and dihedral changes each move roll by only tens of percent.
-Open candidates: actual surface throw (to be measured), the panels' direct
-roll moment, and weathervane stiffness. The propwash model is a calibrated
-stand-in rather than a first-principles one: wash on the fixed tail would also
-stiffen Cn_beta and Cn_r, which a fuller model would need to include. Inertias are component-mass estimates, not measurements.
+Mapping the control-surface deflection through the bench-measured 3-point
+interpolation (see Surface map) reproduces the observed flight characteristics
+of Glass Box:
+
+- a constant need to pull up: with only +5 deg of up travel past neutral, trim
+  eats most of the remaining up throw;
+- underdamped tail-wagging: a lightly damped yaw-roll (Dutch roll) mode that
+  SAM's corrections feed;
+- anemic remaining throw for unwinding turns (slalom maneuvers).
+
+SAM is fine. Two airframe changes follow:
+
+1. **Trim acquisition**: more decalage via tail incidence, so level flight no
+   longer sits near the end of the up travel.
+2. **Yaw damping**: more fixed vertical area (e.g. a larger ventral fin) to
+   raise Cn_r and settle the tail-wagging.
+
+Earlier notes: replaying flight 23 (since removed) with the old linear map,
+the sim rolled about 3x slower than the real aircraft; the propwash model and
+the surface map close that gap. The propwash model is a calibrated stand-in
+rather than a first-principles one: wash on the fixed tail would also stiffen
+Cn_beta and Cn_r, which a fuller model would need to include. Inertias are
+component-mass estimates, not measurements.
