@@ -74,7 +74,11 @@ def lift_coefficient_alpha(alpha):
     if alpha_abs <= blend_start:
         return cl_linear
     elif alpha_abs >= alpha_stall:
-        return np.sign(alpha) * datums.Cl_max
+        # Post-stall: smoothstep fall from Cl_max to Cl_post_stall, then hold.
+        alpha_post = np.radians(datums.alpha_post_stall_deg)
+        t = min(1.0, (alpha_abs - alpha_stall) / max(alpha_post - alpha_stall, 1e-9))
+        weight = t * t * (3.0 - 2.0 * t)
+        return np.sign(alpha) * (datums.Cl_max + weight * (datums.Cl_post_stall - datums.Cl_max))
     else:
         t      = (alpha_abs - blend_start) / blend_width
         weight = t * t * (3.0 - 2.0 * t)
@@ -83,33 +87,51 @@ def lift_coefficient_alpha(alpha):
 
 
 def wing_panels(v_body, omega):
-    """Two-panel wing (datums.wing_model == "panels"). Each half-wing sees its
-    own airflow: the body velocity plus omega x r at its flow station y_v, so
-    yaw rate speeds the outer panel and slows the inner one, and roll rate
-    changes each panel's alpha. Dihedral tilts each panel's normal, so
-    sideslip changes alpha too. Each panel's alpha goes through the lift curve;
-    its lift (perpendicular to the in-plane local flow, so it tilts with the
-    local alpha) acts at the panel's area centroid y_m.
-    Returns (force, moment) in body axes (N, N*m) and (cl_left, cl_right)."""
+    """Panel wing (datums.wing_model == "panels"): each half-wing is split into
+    datums.panels_per_side equal-span panels, inner to outer. Each panel sees
+    its own airflow: the body velocity plus omega x r at its flow station y_v,
+    so yaw rate speeds the outer wing and slows the inner one, and roll rate
+    changes each panel's alpha (most at the tips). Dihedral tilts each panel's
+    normal, so sideslip changes alpha too. Each panel's alpha goes through the
+    lift curve, so an outer panel can stall before the inner one; its lift
+    (perpendicular to the in-plane local flow, so it tilts with the local
+    alpha) acts at the panel's area centroid y_m. Past the stall the panel
+    blends into a flat plate (CN90): its force turns to act across the panel,
+    adding drag and the roll damping a stalled wing still has.
+    Returns (force, moment) in body axes (N, N*m) and (cl_left, cl_right),
+    each side's area-weighted mean."""
     gamma = math.radians(datums.Gamma_deg)
     sg, cg = math.sin(gamma), math.cos(gamma)
     x_hat = np.array([1.0, 0.0, 0.0])
-    half_area = 0.5 * datums.wing_area
+    a_stall = math.radians(datums.alpha_stall_deg)
+    a_plate = math.radians(datums.alpha_flatplate_deg)
     force, moment, cls = np.zeros(3), np.zeros(3), []
     for s in (-1.0, 1.0):                                   # left, right
         n_hat = np.array([0.0, s * sg, cg])                 # panel normal, body-down side
-        v_loc = v_body + np.cross(omega, [0.0, s * datums.panel_y_v, 0.0])
-        u, w = float(v_loc @ x_hat), float(v_loc @ n_hat)   # in-plane flow (spanwise dropped)
-        v2 = u * u + w * w
-        if v2 < 1e-9:
-            cls.append(0.0)
-            continue
-        cl = lift_coefficient_alpha(math.atan2(w, u))
-        lift_dir = (w * x_hat - u * n_hat) / math.sqrt(v2)  # perpendicular to the flow, "up"
-        f = 0.5 * datums.rho * v2 * half_area * cl * lift_dir
-        force += f
-        moment += np.cross([0.0, s * datums.panel_y_m, 0.0], f)
-        cls.append(cl)
+        cl_area, side_area = 0.0, 0.0
+        for area, y_m, y_v in datums.panel_stations:        # inner to outer
+            v_loc = v_body + np.cross(omega, [0.0, s * y_v, 0.0])
+            u, w = float(v_loc @ x_hat), float(v_loc @ n_hat)   # in-plane flow (spanwise dropped)
+            v2 = u * u + w * w
+            side_area += area
+            if v2 < 1e-9:
+                continue
+            a = math.atan2(w, u)
+            cl = lift_coefficient_alpha(a)
+            lift_dir = (w * x_hat - u * n_hat) / math.sqrt(v2)  # perpendicular to the flow, "up"
+            t = min(1.0, max(0.0, (abs(a) - a_stall) / max(a_plate - a_stall, 1e-9)))
+            if t > 0.0:                                     # deep stall: toward a flat plate
+                wgt = t * t * (3.0 - 2.0 * t)
+                cn = datums.CN90 * math.sin(a)
+                drag_dir = -(u * x_hat + w * n_hat) / math.sqrt(v2)
+                cl = (1.0 - wgt) * cl + wgt * cn * math.cos(a)
+                f = 0.5 * datums.rho * v2 * area * (cl * lift_dir + wgt * cn * math.sin(a) * drag_dir)
+            else:
+                f = 0.5 * datums.rho * v2 * area * cl * lift_dir
+            force += f
+            moment += np.cross([0.0, s * y_m, 0.0], f)
+            cl_area += cl * area
+        cls.append(cl_area / side_area if side_area > 0.0 else 0.0)
     return force, moment, tuple(cls)
 
 

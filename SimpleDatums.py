@@ -25,8 +25,24 @@ tail_lift_slope = a_v     # rad^-1 per panel (same AR basis as a_v)
 Lambda_deg      = 1.0     # leading-edge sweep (deg, ~1); not used by the calculator
 
 # --- Stall / drag (sim-only) ---
-alpha_stall_deg = 15.0
-stall_blend_deg = 10.0
+# Lift curve: linear, smoothstep-blended into Cl_max over the last
+# stall_blend_deg before alpha_stall, then a smoothstep fall to Cl_post_stall
+# at alpha_post_stall_deg, held beyond. The falling slope is what lets one
+# stalled panel keep dropping (wing drop). Cl_post_stall = Cl_max with
+# stall_blend_deg = 10 restores the original flat-top curve (from LaunchLab).
+alpha_stall_deg      = 15.0
+stall_blend_deg      = 4.0     # was 10: kept the curve bending from 5 deg
+Cl_post_stall        = 0.85    # assumed; typical thin-section post-stall plateau
+alpha_post_stall_deg = 25.0
+# Deep stall (panels model only): past alpha_stall each panel blends, by
+# alpha_flatplate_deg, into a flat plate whose force acts across the panel,
+# CN = CN90 * sin(alpha) (lift CN cos a, drag CN sin a). That cross-panel force
+# is what damps roll once a wing is stalled; with lift alone it collapses at
+# high alpha and a departure spins up freely. Below alpha_stall nothing changes.
+# CN90 ~1.2 is the textbook value for a flat plate of this aspect ratio, ~2.0
+# for 2D; 1.5 splits it (1.8 matched the real logs' peak roll rates best).
+CN90                 = 1.5
+alpha_flatplate_deg  = 30.0
 k_drag          = 0.005   # lumped drag coefficient
 
 # --- Wing model (sim-only) ---
@@ -40,13 +56,32 @@ import os as _os                                                 # noqa: E402
 wing_model = _os.environ.get("SIM_WING_MODEL", "panels").strip().lower()
 if wing_model not in ("panels", "derivatives"):
     raise ValueError(f"SIM_WING_MODEL={wing_model!r}: choose panels or derivatives")
-# Two panels need two spanwise stations so linear strip theory comes out exact
-# for the planform (taper lambda, chord linear in span): each panel's lift acts
-# at the half-span area centroid y_m (sets Cl_beta), and its local flow is
-# sampled at y_v = int(c y^2)/int(c y), so the rate terms go as y_m * y_v =
-# int(c y^2)/int(c), as strips would. Rectangular: y_m = b/4, y_v = b/3.
-panel_y_m = (b / 2) * (1 + 2 * lambda_taper) / (3 * (1 + lambda_taper))
-panel_y_v = (b / 2) * (1 + 3 * lambda_taper) / (2 * (1 + 2 * lambda_taper))
+# Each half-wing is split into panels_per_side equal-span panels (inner to
+# outer), so the outer panels can stall before the inner ones. Each panel
+# needs two spanwise stations for linear strip theory to come out exact for
+# the planform (taper lambda, chord linear in span): its lift acts at its area
+# centroid y_m = int(c y)/int(c) (sets Cl_beta), and its local flow is sampled
+# at y_v = int(c y^2)/int(c y), so the rate terms go as y_m * y_v * area =
+# int(c y^2) over the panel; summed over panels, as strips would.
+# One panel per side, rectangular: y_m = b/4, y_v = b/3.
+panels_per_side = 2
+
+
+def _panel_stations(n, taper, span, area):
+    """(area, y_m, y_v) of n equal-span panels on one half-wing, inner first."""
+    k = 1.0 - taper                                  # chord c(eta) = c_root (1 - k eta)
+    I0 = lambda e: e - k * e ** 2 / 2                # int c, int c eta, int c eta^2
+    I1 = lambda e: e ** 2 / 2 - k * e ** 3 / 3
+    I2 = lambda e: e ** 3 / 3 - k * e ** 4 / 4
+    total, half_b, out = I0(1.0), span / 2, []
+    for i in range(n):
+        e0, e1 = i / n, (i + 1) / n
+        a0, a1, a2 = I0(e1) - I0(e0), I1(e1) - I1(e0), I2(e1) - I2(e0)
+        out.append((0.5 * area * a0 / total, half_b * a1 / a0, half_b * a2 / a1))
+    return out
+
+
+panel_stations = _panel_stations(panels_per_side, lambda_taper, b, wing_area)
 
 # --- Propwash over the tail (crude, sim-only) ---
 # Pusher prop just ahead of the ruddervators: actuator-disk momentum theory
@@ -58,6 +93,23 @@ panel_y_v = (b / 2) * (1 + 3 * lambda_taper) / (2 * (1 + 2 * lambda_taper))
 # but this pair flies closest to the real aircraft.
 prop_diameter_m = 0.127   # effective disk diameter
 wash_coverage   = 0.5     # effective share of tail dynamic pressure in the wash
+
+# --- Ruddervator direct roll (sim-only) ---
+# Each panel's normal force acts at its centre of pressure, out to the side
+# and above/below the CG, so a yaw (common) deflection also rolls the
+# aircraft, against the yaw (adverse) for an upright V. Per unit yaw moment,
+# roll = -(y_cp cos(cant) - z_cp_down sin(cant)) / (l_t sin(cant)).
+# The lateral offset dominates (vertical force components at +-y_cp) and is
+# measured from the meshes (panel area centroids). The CG sits below the
+# ruddervator ACs (user, 2026-12-17); heights here are from the meshes with
+# the CG placed h_T = 1.7 cm below the prop centroid (thrust line). The
+# render CG in fly.py's MODEL_FRAMES sits higher than that and is visual only.
+tail_direct_roll = _os.environ.get("SIM_TAIL_ROLL", "1").strip() not in ("0", "false", "off")
+_TAIL_CP = {   # (lateral offset of each panel's centroid, height above CG), m
+    "foamfly":  (0.040, 0.006), # mesh centroid y 0.0403, ~0.6 cm above the CG
+    "glassbox": (0.043, 0.013), # mesh centroid y 0.0430, ~1.3 cm above the CG
+}
+tail_cp_lateral_m, tail_cp_height_m = _TAIL_CP[AIRFRAME]
 
 # --- Actuators (servo chain) ---
 servo_center_us     = 1500.0

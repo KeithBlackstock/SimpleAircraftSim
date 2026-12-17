@@ -84,11 +84,20 @@ class Ruddervators:
         """Control moments (N*m, body axes x fwd / y right / z down) from the
         panel deflections. Each panel's normal-force increment is
         q * S_panel * a_t * tau * delta; symmetric deflection adds the
-        vertical components (pitch), antisymmetric the lateral ones (yaw)."""
+        vertical components (pitch), antisymmetric the lateral ones (yaw).
+        Direct roll (datums.tail_direct_roll): the yaw deflection's panel
+        forces act at +-tail_cp_lateral_m and tail_cp_height_m above the CG,
+        so they also roll the aircraft, against the yaw. Pitch deflection
+        gives no net roll (its moments cancel side to side)."""
         pitch_deg, yaw_deg = Ruddervators.effective(d1_deg, d4_deg)
         q_dyn = 0.5 * datums.rho * airspeed ** 2
         cant = math.radians(datums.tail_cant_deg)
         k = q_dyn * datums.tail_area * datums.tail_lift_slope * datums.tail_tau * datums.l_t
         m_pitch = k * math.cos(cant) * math.radians(pitch_deg)
         m_yaw = k * math.sin(cant) * math.radians(yaw_deg)
-        return 0.0, m_pitch, m_yaw   # direct roll ignored by request
+        m_roll = 0.0
+        if datums.tail_direct_roll:
+            arm = (datums.tail_cp_lateral_m * math.cos(cant)
+                   + datums.tail_cp_height_m * math.sin(cant))
+            m_roll = -(k / datums.l_t) * arm * math.radians(yaw_deg)
+        return m_roll, m_pitch, m_yaw
