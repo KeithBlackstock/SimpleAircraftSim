@@ -27,8 +27,13 @@ python fly.py                                           # fly Glass Box live (op
 python fly.py --airframe foamfly --model animation_aircraft.obj --model-frame animation
 python SimpleCalculator.py                              # Foamfly derivative table
 SIM_AIRFRAME=glassbox python SimpleCalculator.py        # Glass Box
+SIM_ROLL_FF_UNWIND=0 python fly.py                     # previous symmetric roll-FF taper
 python SimpleModel.py --mode 2 --page                   # closed-loop roll steps
 ```
+
+Rollout FF is on by default: roll FF ignores the attitude taper when the stick opposes
+the measured bank. Same-side stick and centered-stick behavior are unchanged. Set
+`SIM_ROLL_FF_UNWIND=0` to compare against the previous symmetric taper.
 
 ### Live controls (PS4 DualShock / standard gamepad, Mode 2)
 
