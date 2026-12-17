@@ -95,17 +95,11 @@ const plane = new THREE.Group();
 plane.matrixAutoUpdate = false;
 scene.add(plane);
 const placeholder = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.05, 0.12),
-  new THREE.MeshStandardMaterial({ color: 0xc1121f }));
+  new THREE.MeshStandardMaterial({ color: 0xf2f2ee }));
 plane.add(placeholder);
 new OBJLoader().load("/model.obj", (obj) => {
   const mat = new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.6, metalness: 0.05, side: THREE.DoubleSide });
-  const accent = new THREE.MeshStandardMaterial({ color: 0xc1121f, roughness: 0.5, side: THREE.DoubleSide });
-  obj.traverse((c) => {
-    if (c.isMesh) {
-      const n = (c.name || "").toLowerCase();
-      c.material = n.includes("surface") || n.includes("prop") ? accent : mat;
-    }
-  });
+  obj.traverse((c) => { if (c.isMesh) c.material = mat; });
   plane.remove(placeholder);
   plane.add(obj);
   loadedObj = obj;
