@@ -51,20 +51,23 @@ datum table.
 The pusher prop's slipstream adds a local velocity along body x at the tail,
 from actuator-disk momentum theory: dv = sqrt(u^2 + 2T/(rho A)) - u. Only the
 control moments see it; `wash_coverage` sets the share of tail dynamic
-pressure inside the slipstream. Both `prop_diameter_m` (5 in) and
-`wash_coverage` (0.5) in `SimpleDatums.py` are assumptions; set the coverage
-to 0 to disable. At 10 m/s this raises tail control power by about 1.2x at
-30% throttle, 1.5x at 60% and 1.8x at full throttle.
+pressure inside the slipstream. `prop_diameter_m` (12.7 cm) and
+`wash_coverage` (0.5) in `SimpleDatums.py` are effective values tuned by feel,
+not the physical prop: the real one is ~6.6 cm, and a literal small-disk model
+over-drives pitch. This pair makes the sim fly closest to the real Glass Box.
+Set the coverage to 0 to disable. At 10 m/s it raises tail control power by
+about 1.2x at 30% throttle, 1.5x at 60% and 1.8x at full throttle.
 
 ## Status (2026-12-17)
 
 Replaying flight 23 (since removed) matched observed pitch and mean speed
 reasonably, but the sim rolled about 3x slower than the real aircraft. With
 the propwash model, control power at the logged ~60% throttle rises about
-1.5x, so the remaining deficit is roughly 2x: SAM still levels the wings more
-sluggishly in the sim than in flight. Yaw-to-roll signs are verified.
+1.5x, so the remaining deficit against that replay is roughly 2x, though on
+the sticks the live sim now feels close to the real aircraft. Yaw-to-roll
+signs are verified.
 Geometry, inertia and dihedral changes each move roll by only tens of percent.
-Open candidates: actual surface throw (to be measured), the real prop size and
-slipstream coverage (the Glass Box mesh's prop is only ~6 cm across, which
-would make the wash stronger but narrower), the panels' direct roll moment, and
-weathervane stiffness. Inertias are component-mass estimates, not measurements.
+Open candidates: actual surface throw (to be measured), the panels' direct
+roll moment, and weathervane stiffness. The propwash model is a calibrated
+stand-in rather than a first-principles one: wash on the fixed tail would also
+stiffen Cn_beta and Cn_r, which a fuller model would need to include. Inertias are component-mass estimates, not measurements.
