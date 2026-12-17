@@ -29,6 +29,15 @@ alpha_stall_deg = 15.0
 stall_blend_deg = 10.0
 k_drag          = 0.005   # lumped drag coefficient
 
+# --- Propwash over the tail (crude, sim-only) ---
+# Pusher prop just ahead of the ruddervators: actuator-disk momentum theory
+# gives the fully developed slipstream increment v_w = sqrt(u^2 + 2T/(rho*A)) - u,
+# added along body x to the local flow at the tail. Only the control moments
+# see it; wash_coverage is the share of the tail panels' dynamic pressure that
+# sits in the slipstream (0 turns the model off).
+prop_diameter_m = 0.127   # 5 in, assumed
+wash_coverage   = 0.5     # assumed
+
 # --- Actuators (servo chain) ---
 servo_center_us     = 1500.0
 servo_halfspan_us   = 500.0   # pulse offset for full throw

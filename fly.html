@@ -108,7 +108,31 @@ new OBJLoader().load("/model.obj", (obj) => {
   });
   plane.remove(placeholder);
   plane.add(obj);
+  loadedObj = obj;
+  rigSurfaces();
 });
+
+// Ruddervator animation: each panel pivots about its hinge line (from fly.py,
+// mesh units). Panel deflection = pitch + side * yaw, TE along +normal for +.
+let loadedObj = null, surfaceInfo = null, surfacePivots = [];
+function rigSurfaces() {
+  if (!loadedObj || !surfaceInfo || surfacePivots.length) return;
+  for (const s of surfaceInfo) {
+    const mesh = loadedObj.getObjectByName(s.name);
+    if (!mesh) continue;
+    const hinge = new THREE.Vector3(...s.hinge);
+    const pivot = new THREE.Group();
+    pivot.position.copy(hinge);
+    loadedObj.add(pivot);
+    pivot.add(mesh);
+    mesh.position.sub(hinge);
+    surfacePivots.push({ pivot, axis: new THREE.Vector3(...s.axis).normalize(), side: s.side });
+  }
+}
+function poseSurfaces(pe, ye) {
+  for (const s of surfacePivots)
+    s.pivot.quaternion.setFromAxisAngle(s.axis, THREE.MathUtils.degToRad(pe + s.side * ye));
+}
 
 // Ground shadow and speed-colored wing-attitude ribbon
 const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.35, 24),
@@ -209,6 +233,7 @@ function connect() {
   ws = new WebSocket(`ws://${location.host}/ws`);
   ws.onmessage = (ev) => {
     const d = JSON.parse(ev.data);
+    if (d.type === "hello") { surfaceInfo = d.surfaces || []; rigSurfaces(); }
     if (d.type === "hello") $("title").textContent = `SimpleAircraftSim · ${d.airframe} ${d.mass_g} g · SAM`;
     else if (d.type === "state") {
       if (state && d.t < state.t) clearTrail();
@@ -271,6 +296,7 @@ function frame(now) {
 
   if (state) {
     plane.matrix.fromArray(state.matrix);
+    poseSurfaces(state.pe || 0, state.ye || 0);
     const p = state.pos;
     tmp.set(p[0], p[1], p[2]);
     shadow.position.set(p[0], 0.03, p[2]);

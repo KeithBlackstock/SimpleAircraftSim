@@ -41,10 +41,77 @@ MODEL_FRAMES = {
     "gb_onshape": (1.0, [[1, 0, 0], [0, -1, 0], [0, 0, -1]], [0.078, 0.0, 0.035]),
 }
 
+# Hinge lines measured from the STEP (Designer/LaunchLab/Aero_animation/
+# measure_hinges.py -> hinges.json), keyed by part name, in mesh units. They
+# replace prepare_mesh's vertex-fit estimate; meshes without an entry here
+# (Glass Box: no STEP measurement yet) use the estimate.
+MEASURED_HINGES = {
+    "animation": {
+        "surface_L": {"point": [4.1012, 18.2812, 2.2877], "axis": [0.710552, -0.001805, 0.703642]},
+        "surface_R": {"point": [-4.1012, 18.2812, 2.2877], "axis": [-0.710552, -0.001805, 0.703642]},
+    },
+}
+
 PHYS_DT = 0.01          # 100 Hz physics (SimpleModel.dt)
 SEND_HZ = 60.0
 CRASH_RESET_S = 2.0
 START = {"altitude": 10.0, "speed": 10.0, "heading_deg": 0.0}
+
+
+def prepare_mesh(path, body_from_mesh, np, measured=None):
+    """Read an OBJ, give every part (`g` groups for Onshape exports, else `o`
+    objects) its own uniquely named `o`, and find the hinge of each control
+    surface (parts named *surface*). Returns (obj_text, surfaces); each
+    surface has, in mesh units: hinge point, hinge axis (positive rotation
+    moves the trailing edge along +normal), normal (upward-pointing), and
+    side = +1 if its normal leans to the body's right (+yaw adds deflection)."""
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    has_g = any(l.startswith("g ") for l in lines)
+    tag = "g " if has_g else "o "
+    out, names, verts, part_faces, cur = [], [], [], {}, None
+    for l in lines:
+        if l.startswith("v "):
+            verts.append([float(x) for x in l.split()[1:4]])
+        if l.startswith(tag):
+            cur = f"{l[2:].strip() or 'part'}_{len(names)}"
+            names.append(cur)
+            part_faces[cur] = []
+            out.append(f"o {cur}")
+            continue
+        if has_g and l.startswith("o "):
+            continue
+        if l.startswith("f ") and cur:
+            part_faces[cur].extend(int(t.split("/")[0]) for t in l.split()[1:])
+        out.append(l)
+    V = np.array(verts, float)
+    B = np.array(body_from_mesh, float)
+    fwd, right, up = B[0], B[1], -B[2]          # body axes expressed in mesh coords
+    surfaces = []
+    for name in names:
+        if "surface" not in name.lower() or not part_faces[name]:
+            continue
+        idx = np.array(part_faces[name])
+        idx = np.where(idx < 0, len(V) + idx, idx - 1)
+        P = V[np.unique(idx)]
+        c = P.mean(0)
+        _, _, vt = np.linalg.svd(P - c, full_matrices=False)
+        span, chord, normal = vt
+        if normal @ up < 0:
+            normal = -normal
+        if chord @ fwd > 0:
+            chord = -chord                          # chord now points aft (hinge -> TE)
+        lead = ((P - c) @ chord).min()
+        hinge = c + lead * chord
+        m = (measured or {}).get(name.rsplit("_", 1)[0])
+        if m:
+            hinge, span = np.array(m["point"], float), np.array(m["axis"], float)
+            span /= np.linalg.norm(span)
+        if np.cross(span, chord) @ normal < 0:
+            span = -span
+        surfaces.append({"name": name, "hinge": hinge.round(5).tolist(), "axis": span.round(5).tolist(),
+                         "normal": normal.round(4).tolist(), "side": 1 if normal @ right > 0 else -1,
+                         "measured": bool(m)})
+    return ("\n".join(out) + "\n").encode("utf-8"), surfaces
 
 
 def parse_args():
@@ -61,6 +128,8 @@ def parse_args():
 class LiveSim:
     def __init__(self, M, C, np, model_frame):
         self.M, self.C, self.np = M, C, np
+        from SimpleActuators import Ruddervators
+        self.Ruddervators = Ruddervators
         self.sam_cfg = dict(C.LEVELER_DEFAULTS)
         scale, body_from_mesh, cg = model_frame
         self.mesh_scale = scale
@@ -123,6 +192,9 @@ class LiveSim:
             "beta": round(math.degrees(L.get("beta", 0.0)), 1),
             "roll_t": L.get("roll_t"), "pitch_t": L.get("pitch_t"),
             "s1": round(pulses[0]), "s4": round(pulses[1]),
+            # effective ruddervator deflections (deg): pitch + = nose up, yaw + = nose right
+            "pe": round(self.Ruddervators.effective(L.get("d1", 0.0), L.get("d4", 0.0))[0], 2),
+            "ye": round(self.Ruddervators.effective(L.get("d1", 0.0), L.get("d4", 0.0))[1], 2),
             "throttle": round(self.sticks["throttle"], 3),
             "trim_deg": self.sam_cfg["trim_pitch_deg"],
             "crashed": ac.crashed,
@@ -147,15 +219,19 @@ async def run(args):
     async def index(_):
         return web.FileResponse(HERE / "fly.html")
 
+    mesh_bytes, surfaces = prepare_mesh(model_path, MODEL_FRAMES[args.model_frame][1], np,
+                                        MEASURED_HINGES.get(args.model_frame))
+
     async def model(_):
-        return web.FileResponse(model_path, headers={"Content-Type": "text/plain"})
+        return web.Response(body=mesh_bytes, content_type="text/plain")
 
     async def ws_handler(request):
         ws = web.WebSocketResponse(heartbeat=10)
         await ws.prepare(request)
         clients.add(ws)
         await ws.send_json({"type": "hello", "airframe": calc.AIRFRAME,
-                            "mass_g": round(calc.mass * 1000), "model": model_path.name})
+                            "mass_g": round(calc.mass * 1000), "model": model_path.name,
+                            "surfaces": surfaces})
         try:
             async for msg in ws:
                 if msg.type != WSMsgType.TEXT:

@@ -82,6 +82,27 @@ def lift_coefficient_alpha(alpha):
         return cl_linear + weight * (cl_peak - cl_linear)
 
 
+def propwash_dv(u, thrust):
+    """Far-wake slipstream increment (m/s, along body x) for forward body
+    speed u and thrust T, from actuator-disk momentum theory."""
+    if thrust <= 0.0 or datums.wash_coverage <= 0.0:
+        return 0.0
+    disk = math.pi * (0.5 * datums.prop_diameter_m) ** 2
+    u = max(u, 0.0)
+    return math.sqrt(u * u + 2.0 * thrust / (datums.rho * disk)) - u
+
+
+def tail_speed(v_body, thrust):
+    """Equivalent airspeed at the ruddervators: free-stream dynamic pressure
+    blended with the propwash-augmented local flow (v_body + dv * x_body)."""
+    v = np.asarray(v_body, float)
+    dv = propwash_dv(float(v[0]), thrust)
+    v2_free = float(v @ v)
+    v2_wash = (v[0] + dv) ** 2 + v[1] ** 2 + v[2] ** 2
+    eta = datums.wash_coverage
+    return math.sqrt((1.0 - eta) * v2_free + eta * v2_wash)
+
+
 def pitch_trim_us(speed, thrust):
     """Constant pitch-slot command (rud_us, firmware units) that trims level
     flight at `speed` with `thrust`: the tail cancels Cm0, the Cm_alpha moment
@@ -92,7 +113,8 @@ def pitch_trim_us(speed, thrust):
     alpha = math.radians(datums.alpha_0_deg) + cl_level / datums.Cl_alpha
     m_aero = q * datums.wing_area * datums.MAC * (datums.Cm0 + datums.Cm_alpha * alpha)
     m_thrust = -thrust * math.cos(math.radians(datums.phi_T_deg)) * datums.h_T
-    k = (q * datums.tail_area * datums.tail_lift_slope * datums.tail_tau * datums.l_t
+    q_tail = 0.5 * datums.rho * tail_speed([speed, 0.0, 0.0], thrust) ** 2
+    k = (q_tail * datums.tail_area * datums.tail_lift_slope * datums.tail_tau * datums.l_t
          * math.cos(math.radians(datums.tail_cant_deg)))          # N*m per rad of pitch deflection
     pitch_deg = math.degrees(-(m_aero + m_thrust) / k)
     # Ruddervators.effective: pitch = (d4 - d1)/2 = -rud_us * surface_max/halfspan
@@ -202,13 +224,14 @@ class Aircraft:
 
         # --- Controls (firmware mix units, us) -> servos -> tail moments ---
         d1, d4 = self.ruddervators.update(t, dt, elev_us, rud_us)
-        c_roll, c_pitch, c_yaw = Ruddervators.moments(d1, d4, speed)
+        v_tail = tail_speed(v_rel_body, thrust)        # propwash on the tail
+        c_roll, c_pitch, c_yaw = Ruddervators.moments(d1, d4, v_tail)
         M_roll += c_roll
         M_pitch += c_pitch
         M_yaw += c_yaw
 
         info = {"alpha": alpha, "beta": beta, "speed": speed, "d1": d1, "d4": d4,
-                "thrust": thrust, "throttle": throttle}
+                "thrust": thrust, "throttle": throttle, "tail_speed": v_tail}
 
         Ixx, Iyy, Izz = datums.Ixx, datums.Iyy, datums.Izz
         pdot = (M_roll  - (Izz - Iyy) * omega[1] * omega[2]) / Ixx

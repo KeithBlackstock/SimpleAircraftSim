@@ -13,7 +13,7 @@ or run scripted batch tests that write Pilot-3-format blackbox CSVs.
 | `SimpleActuators.py` | Firmware mix, servo model (50 Hz frame, slew limit, lag), tail control moments. |
 | `SimpleControls.py` | Speed controller, firmware SAM port (stick expo, soft-P, Euler-rate D, feedforward, pitch subtrim), test inputs. |
 | `SimpleModel.py` | 6-DOF sim: `Aircraft.step()` at 100 Hz, plus scripted modes 1-3. |
-| `fly.py`, `fly.html` | Live flight: real-time physics server + Three.js page, gamepad via the browser's Gamepad API. |
+| `fly.py`, `fly.html` | Live flight: real-time physics server + Three.js page, gamepad via the browser's Gamepad API. The ruddervators animate about their hinge lines (STEP-measured for the Foamfly mesh, fitted from the mesh for Glass Box). |
 | `fit_lateral.py` | Lateral-derivative fitting against logs. |
 | `pilot3_flight_page.py`, `pilot3_flight_gif.py` | Interactive page and GIF renderers shared with real flight logs. |
 | `animation_aircraft.obj` | Foamfly mesh used by the GIF renderer. |
@@ -46,12 +46,25 @@ at 10 m/s, heading north. Needs `aiohttp`; the page loads Three.js from a CDN.
 Pilot-3 logs are flown on **Glass Box**; Foamfly's preset matches the published
 datum table.
 
-## Status (2026-12-16)
+## Propwash (crude)
+
+The pusher prop's slipstream adds a local velocity along body x at the tail,
+from actuator-disk momentum theory: dv = sqrt(u^2 + 2T/(rho A)) - u. Only the
+control moments see it; `wash_coverage` sets the share of tail dynamic
+pressure inside the slipstream. Both `prop_diameter_m` (5 in) and
+`wash_coverage` (0.5) in `SimpleDatums.py` are assumptions; set the coverage
+to 0 to disable. At 10 m/s this raises tail control power by about 1.2x at
+30% throttle, 1.5x at 60% and 1.8x at full throttle.
+
+## Status (2026-12-17)
 
 Replaying flight 23 (since removed) matched observed pitch and mean speed
-reasonably, but the sim rolled about 3x slower than the real aircraft, so SAM
-levels the wings far more sluggishly in the sim than in flight. Yaw-to-roll signs are verified. Geometry,
-inertia and dihedral changes each move roll by only tens of percent. Open
-candidates: actual surface throw (to be measured), propwash over the tail
-(pusher), the panels' direct roll moment, and weathervane stiffness. Inertias
-are component-mass estimates, not measurements.
+reasonably, but the sim rolled about 3x slower than the real aircraft. With
+the propwash model, control power at the logged ~60% throttle rises about
+1.5x, so the remaining deficit is roughly 2x: SAM still levels the wings more
+sluggishly in the sim than in flight. Yaw-to-roll signs are verified.
+Geometry, inertia and dihedral changes each move roll by only tens of percent.
+Open candidates: actual surface throw (to be measured), the real prop size and
+slipstream coverage (the Glass Box mesh's prop is only ~6 cm across, which
+would make the wash stronger but narrower), the panels' direct roll moment, and
+weathervane stiffness. Inertias are component-mass estimates, not measurements.
