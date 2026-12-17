@@ -11,7 +11,8 @@ Controls (Mode 2, like the transmitter):
     D-pad up/down     latching throttle (hold to adjust, release to keep setting)
     Triangle          camera: ground pilot / chase
     Options           reset (also automatic 2 s after a crash)
-Keyboard fallback: arrows = sticks, W/S = throttle, [ / ] = trim, C = camera, R = reset.
+    Square            blackbox log start/stop (also the HUD button); saves logs/sim_blackbox_*.csv
+Keyboard fallback: arrows = sticks, W/S = throttle, [ / ] = trim, C = camera, R = reset, L = log.
 
 Usage:
     python fly.py                                   # Glass Box physics and mesh
@@ -53,6 +54,19 @@ MEASURED_HINGES = {
 }
 
 PHYS_DT = 0.01          # 100 Hz physics (SimpleModel.dt)
+LOG_HZ = 50.0           # blackbox rows per second (firmware logs at ~10 Hz)
+LOG_DIR = HERE / "logs"
+# Same leading columns as the firmware dashboard's blackbox CSV (Pilot_3
+# tools/dashboard.html, rates from 459628f), then the SAM config, then
+# sim-only truth the real aircraft can't log.
+LOG_COLS = ["elapsed_s", "seq", "pitch_deg", "pitch_target_deg", "pitch_rate_dps", "roll_deg",
+            "roll_target_deg", "roll_rate_dps", "heading_deg", "ground_speed_mps", "baro_altitude_m",
+            "pwm_s1_us", "pwm_s4_us", "pwm_s2_us", "gps_lat_deg", "gps_lon_deg",
+            "pitch_kp", "roll_kp", "pitch_kd", "roll_kd", "pitch_ff", "roll_ff", "max_pitch_deg", "max_roll_deg",
+            "sim_t_s", "airspeed_mps", "alpha_deg", "beta_deg", "p_dps", "q_dps", "r_dps",
+            "elev_us", "rud_us", "d1_deg", "d4_deg", "throttle", "stick_roll", "stick_pitch",
+            "cl_left", "cl_right", "crashed"]
+CFG_COLS = LOG_COLS[16:24]
 SEND_HZ = 60.0
 CRASH_RESET_S = 2.0
 START = {"altitude": 10.0, "speed": 10.0, "heading_deg": 0.0}
@@ -138,6 +152,9 @@ class LiveSim:
         # three.js world (x east, y up, z south) from NED
         self.three_from_ned = np.array([[0, 1, 0], [0, 0, -1], [-1, 0, 0]], float)
         self.sticks = {"roll": 0.0, "pitch": 0.0, "throttle": 0.0}
+        self.log_rows = None            # list while recording
+        self.log_t0 = 0.0
+        self.log_n = 0
         self.reset()
 
     def reset(self):
@@ -157,11 +174,57 @@ class LiveSim:
         elev, rud, roll_t, pitch_t = C.sam(self.sam_cfg, elev_stick, rud_stick,
                                            math.degrees(phi), math.degrees(theta),
                                            math.degrees(phi_dot), math.degrees(theta_dot))
+        omega = ac.omega.copy()
         info = ac.step(PHYS_DT, elev, rud, self.sticks["throttle"])
         if info is not None:
             self.last = dict(info, elev=elev, rud=rud, roll_t=roll_t, pitch_t=pitch_t)
+            if self.log_rows is not None:
+                self.log_n += 1
+                if self.log_n % max(1, round(1.0 / (LOG_HZ * PHYS_DT))) == 0:
+                    self.log_row(theta, phi, phi_dot, theta_dot, omega, info, elev, rud, roll_t, pitch_t)
         if ac.crashed:
             self.crash_time = time.monotonic()
+
+    def start_log(self):
+        self.log_rows, self.log_n = [], 0
+        self.log_t0 = time.monotonic()
+
+    def log_row(self, theta, phi, phi_dot, theta_dot, omega, info, elev, rud, roll_t, pitch_t):
+        """One blackbox row, attitude from the start of the step (as sampled
+        by the controller), state truth from the step's aero info."""
+        M, ac = self.M, self.ac
+        yaw = ac.euler()[0]
+        north, east, down = ac.pos
+        v_n, v_e = ac.velocity[0], ac.velocity[1]
+        s1, s4 = ac.ruddervators.pulses
+        thr = self.sticks["throttle"]
+        r = lambda x, n=3: round(float(x), n)
+        self.log_rows.append([
+            r(time.monotonic() - self.log_t0), len(self.log_rows),
+            r(math.degrees(theta)), r(pitch_t), r(math.degrees(theta_dot)),
+            r(math.degrees(phi)), r(roll_t), r(math.degrees(phi_dot)),
+            r(math.degrees(yaw) % 360.0), r(math.hypot(v_n, v_e)), r(-down),
+            round(s1), round(s4), round(1000.0 + 1000.0 * thr),
+            f"{M.LAT0 + north / M.M_PER_DEG_LAT:.7f}", f"{M.LON0 + east / M.M_PER_DEG_LON:.7f}",
+            *[self.sam_cfg[k] for k in CFG_COLS],
+            r(ac.t), r(info["speed"]), r(math.degrees(info["alpha"])), r(math.degrees(info["beta"])),
+            *[r(math.degrees(w)) for w in omega],
+            r(elev, 1), r(rud, 1), r(info["d1"]), r(info["d4"]), r(thr),
+            r(self.sticks["roll"]), r(self.sticks["pitch"]),
+            r(info["cl_left"]), r(info["cl_right"]), int(ac.crashed),
+        ])
+
+    def stop_log(self):
+        """Write the capture to logs/ and return (file name, rows), or None."""
+        rows, self.log_rows = self.log_rows, None
+        if not rows:
+            return None
+        LOG_DIR.mkdir(exist_ok=True)
+        name = time.strftime("sim_blackbox_%Y%m%d_%H%M%S.csv")
+        lines = [",".join(LOG_COLS)] + [",".join(str(v) for v in row) for row in rows]
+        with open(LOG_DIR / name, "w", encoding="utf-8", newline="") as f:   # CRLF, as the firmware's
+            f.write("\r\n".join(lines) + "\r\n")
+        return name, len(rows)
 
     def state(self):
         np = self.np
@@ -198,6 +261,8 @@ class LiveSim:
             "throttle": round(self.sticks["throttle"], 3),
             "trim_deg": self.sam_cfg["trim_pitch_deg"],
             "crashed": ac.crashed,
+            "logging": self.log_rows is not None,
+            "log_rows": len(self.log_rows) if self.log_rows is not None else 0,
         }
 
 
@@ -244,6 +309,13 @@ async def run(args):
                     sim.sticks["throttle"] = max(0.0, min(1.0, float(d.get("throttle", 0.0))))
                 elif kind == "reset":
                     sim.reset()
+                elif kind == "log":
+                    if sim.log_rows is None:
+                        sim.start_log()
+                    else:
+                        saved = sim.stop_log()
+                        await ws.send_json({"type": "log_saved", "name": saved[0] if saved else None,
+                                            "rows": saved[1] if saved else 0})
                 elif kind == "trim":
                     c = sim.sam_cfg
                     c["trim_pitch_deg"] = max(-15.0, min(20.0, c["trim_pitch_deg"] + float(d.get("delta", 0.0))))
@@ -274,8 +346,16 @@ async def run(args):
                         clients.discard(ws)
             await asyncio.sleep(0.002)
 
+    async def log_file(request):
+        name = request.match_info["name"]
+        path = LOG_DIR / name
+        if "/" in name or "\\" in name or not name.endswith(".csv") or not path.is_file():
+            raise web.HTTPNotFound()
+        return web.FileResponse(path, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
     app = web.Application()
-    app.add_routes([web.get("/", index), web.get("/model.obj", model), web.get("/ws", ws_handler)])
+    app.add_routes([web.get("/", index), web.get("/model.obj", model), web.get("/ws", ws_handler),
+                    web.get("/logs/{name}", log_file)])
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", args.port)

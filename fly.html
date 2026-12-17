@@ -15,6 +15,11 @@
   .bar { height: 6px; background: rgba(255,255,255,0.15); border-radius: 3px; margin: 2px 0 6px; }
   .bar > div { height: 100%; background: #f2b134; border-radius: 3px; width: 0; }
   #pad { margin-top: 6px; font-size: 12px; color: #f2b134; }
+  #logbtn { pointer-events: auto; margin-top: 8px; width: 100%; padding: 5px 0; cursor: pointer;
+            font: 600 12px Inter, system-ui, sans-serif; color: #f2f4f7; background: rgba(255,255,255,0.12);
+            border: 1px solid rgba(255,255,255,0.35); border-radius: 5px; }
+  #logbtn.rec { background: rgba(255,255,255,0.85); color: #10131a; }
+  #lognote { font-size: 11px; color: #a3a8b0; margin-top: 3px; word-break: break-all; }
   #banner { position: fixed; top: 40%; width: 100%; text-align: center; font: 700 34px Inter, system-ui, sans-serif;
             color: #fff; text-shadow: 0 2px 8px rgba(0,0,0,0.5); display: none; pointer-events: none; }
   #help { position: fixed; bottom: 12px; left: 12px; color: #10131a; background: rgba(255,255,255,0.7);
@@ -42,10 +47,12 @@
   <div class="bar"><div id="thrbar"></div></div>
   <div class="row"><span class="k">camera</span><span id="cam">ground pilot</span></div>
   <div id="pad">No gamepad: press any button on it (keyboard works meanwhile)</div>
+  <button id="logbtn" type="button">● Start log</button>
+  <div id="lognote">Blackbox CSV, firmware columns + sim truth, 50 Hz</div>
 </div>
 <div id="banner">CRASHED · resetting</div>
-<div id="help">Right stick: roll / pitch · D-pad ↑↓: throttle (hold to adjust) · △: camera · Options: reset
-  &nbsp;|&nbsp; Keys: arrows, W/S throttle, [ ] trim, C camera, R reset</div>
+<div id="help">Right stick: roll / pitch · D-pad ↑↓: throttle (hold to adjust) · △: camera · Options: reset · □: log
+  &nbsp;|&nbsp; Keys: arrows, W/S throttle, [ ] trim, C camera, R reset, L log</div>
 
 <script type="module">
 import * as THREE from "three";
@@ -229,6 +236,14 @@ function connect() {
     const d = JSON.parse(ev.data);
     if (d.type === "hello") { surfaceInfo = d.surfaces || []; rigSurfaces(); }
     if (d.type === "hello") $("title").textContent = `SimpleAircraftSim · ${d.airframe} ${d.mass_g} g · SAM`;
+    else if (d.type === "log_saved") {
+      if (d.name) {
+        $("lognote").textContent = `Saved logs/${d.name} (${d.rows} rows)`;
+        const a = document.createElement("a");
+        a.href = `/logs/${encodeURIComponent(d.name)}`; a.download = d.name;
+        document.body.appendChild(a); a.click(); a.remove();
+      } else $("lognote").textContent = "Nothing recorded; no CSV written.";
+    }
     else if (d.type === "state") {
       if (state && d.t < state.t) clearTrail();
       state = d;
@@ -238,6 +253,8 @@ function connect() {
 }
 connect();
 const send = (o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
+const toggleLog = () => send({ type: "log" });
+$("logbtn").addEventListener("click", (e) => { toggleLog(); e.currentTarget.blur(); });
 
 // ---------- input ----------
 const keys = new Set();
@@ -247,6 +264,7 @@ window.addEventListener("keydown", (e) => {
   keys.add(e.key);
   if (e.key === "r" || e.key === "R") send({ type: "reset" });
   if (e.key === "c" || e.key === "C") toggleCam();
+  if (e.key === "l" || e.key === "L") toggleLog();
   if (e.key === "[") send({ type: "trim", delta: -0.5 });
   if (e.key === "]") send({ type: "trim", delta: 0.5 });
   if (e.key.startsWith("Arrow")) e.preventDefault();
@@ -269,6 +287,7 @@ function readInput(dtSec) {
     const edge = (i, fn) => { const b = pressed(i); if (b && !prevButtons[i]) fn(); prevButtons[i] = b; };
     edge(3, toggleCam);
     edge(9, () => send({ type: "reset" }));
+    edge(2, toggleLog);
   }
   // Keyboard and D-pad adjust the same persistent throttle setting.
   if (keys.has("ArrowLeft")) roll -= 1;
@@ -329,6 +348,9 @@ function frame(now) {
     $("thr").textContent = `${Math.round(state.throttle * 100)} %`;
     $("thrbar").style.width = `${state.throttle * 100}%`;
     $("banner").style.display = state.crashed ? "block" : "none";
+    const lb = $("logbtn");
+    lb.classList.toggle("rec", !!state.logging);
+    lb.textContent = state.logging ? `■ Stop log · ${(state.log_rows / 50).toFixed(1)} s` : "● Start log";
   }
   renderer.render(scene, camera);
   requestAnimationFrame(frame);

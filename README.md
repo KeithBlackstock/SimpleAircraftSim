@@ -13,7 +13,7 @@ or run scripted batch tests that write Pilot-3-format blackbox CSVs.
 | `SimpleActuators.py` | Firmware mix, servo model (50 Hz frame, slew limit, lag), tail control moments. |
 | `SimpleControls.py` | Speed controller, firmware SAM port (stick expo, soft-P, Euler-rate D, feedforward, pitch subtrim), test inputs. |
 | `SimpleModel.py` | 6-DOF sim: `Aircraft.step()` at 100 Hz, plus scripted modes 1-3. |
-| `fly.py`, `fly.html` | Live flight: real-time physics server + Three.js page, gamepad via the browser's Gamepad API. The ruddervators animate about their hinge lines (STEP-measured for the Foamfly mesh, fitted from the mesh for Glass Box). |
+| `fly.py`, `fly.html` | Live flight: real-time physics server + Three.js page, gamepad via the browser's Gamepad API. The ruddervators animate about their hinge lines (STEP-measured for the Foamfly mesh, fitted from the mesh for Glass Box). The HUD's log button (L / Square) records a blackbox CSV to `logs/`: the firmware dashboard's columns plus sim-only truth, at 50 Hz. |
 | `fit_lateral.py` | Lateral-derivative fitting against logs. |
 | `pilot3_flight_page.py`, `pilot3_flight_gif.py` | Interactive page and GIF renderers shared with real flight logs. |
 | `animation_aircraft.obj` | Foamfly mesh used by the GIF renderer. |

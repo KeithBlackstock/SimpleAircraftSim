@@ -7,3 +7,6 @@ __pycache__/
 *_page.html
 *_response.png
 *.gif
+
+# Sim blackbox captures (fly.py log button)
+logs/
