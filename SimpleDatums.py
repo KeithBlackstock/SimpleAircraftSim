@@ -35,7 +35,7 @@ k_drag          = 0.005   # lumped drag coefficient
 # added along body x to the local flow at the tail. Only the control moments
 # see it; wash_coverage is the share of the tail panels' dynamic pressure that
 # sits in the slipstream (0 turns the model off).
-# Effective values, tuned by feel: the real prop is ~6.6 cm (Glass Box mesh),
+# Effective values, tuned by feel: the real prop is ~6.4 cm (Glass Box mesh),
 # but this pair flies closest to the real aircraft.
 prop_diameter_m = 0.127   # effective disk diameter
 wash_coverage   = 0.5     # effective share of tail dynamic pressure in the wash

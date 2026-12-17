@@ -53,7 +53,7 @@ from actuator-disk momentum theory: dv = sqrt(u^2 + 2T/(rho A)) - u. Only the
 control moments see it; `wash_coverage` sets the share of tail dynamic
 pressure inside the slipstream. `prop_diameter_m` (12.7 cm) and
 `wash_coverage` (0.5) in `SimpleDatums.py` are effective values tuned by feel,
-not the physical prop: the real one is ~6.6 cm, and a literal small-disk model
+not the physical prop: the real one is ~6.4 cm, and a literal small-disk model
 over-drives pitch. This pair makes the sim fly closest to the real Glass Box.
 Set the coverage to 0 to disable. At 10 m/s it raises tail control power by
 about 1.2x at 30% throttle, 1.5x at 60% and 1.8x at full throttle.
