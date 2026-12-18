@@ -56,7 +56,8 @@ translucent orbs, a slalom set by `MISSION` in `fly.py`. Both are ports of the f
 modes with its defaults, fed ideal GPS and baro at 10 Hz. As on the plane, PATH holds the
 altitude it was engaged at (the orbs are drawn at 15 m, with its 10 m capture radius), a
 stick input past 100 us hands back to SAM while Cruise keeps the throttle, and after the
-last orb it holds level. The button turns both off; a reset does too.
+last orb it holds level. The button turns both off; a reset does too. PATH steering uses
+`bank = k_path_p * heading_error - k_path_d * heading_rate`, with defaults 0.5 and 0.25.
 
 Pilot-3 logs are flown on **Glass Box**; Foamfly's preset matches the published
 datum table.
@@ -96,7 +97,7 @@ of Glass Box:
   SAM's corrections feed;
 - anemic remaining throw for unwinding turns (slalom maneuvers).
 
-SAM is fine. Two airframe changes follow:
+Within this model, SAM appears to behave as intended. The results suggest two airframe changes:
 
 1. **Trim acquisition**: more decalage via tail incidence, so level flight no
    longer sits near the end of the up travel.

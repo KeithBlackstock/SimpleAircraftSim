@@ -185,7 +185,8 @@ def sam(c, elev_stick_us, rud_stick_us, roll_deg, pitch_deg, roll_rate_dps, pitc
 # (Pilot_3 00cc634). Positions are metres north/east instead of lat/lon.
 # ---------------------------------------------------------------------------
 PATH_DEFAULTS = {
-    "k_path": 0.5,                          # bank deg per deg of heading error
+    "k_path_p": 0.5,                        # bank deg per deg of heading error
+    "k_path_d": 0.25,                       # bank deg per deg/s of heading rate
     "capture_radius_m": 10.0,               # horizontal distance that counts as reached
     "abort_deadband_us": 100.0,             # either stick past this hands back to SAM
     "tip_bank_deg": 45.0,                   # bank past this suspends PATH until level again
@@ -212,7 +213,7 @@ class PathMode:
     def finished(self):
         return self.leg >= len(self.waypoints)
 
-    def step(self, c, north, east, heading_deg, roll_us, pitch_us, roll_deg, altitude, ground_speed):
+    def step(self, c, north, east, heading_deg, heading_rate_dps, roll_us, pitch_us, roll_deg, altitude, ground_speed):
         """(bank_deg, gamma_deg) while steering, None when plain SAM should fly."""
         if not self.engaged and not self.tip and not self.aborted:
             self.engaged, self.leg, self.target_altitude = True, 0, altitude
@@ -235,7 +236,7 @@ class PathMode:
         if self.finished:
             return 0.0, gamma               # wings level, hold altitude
         err = (float(np.degrees(np.arctan2(de, dn))) - heading_deg + 180.0) % 360.0 - 180.0
-        return c["k_path"] * err, gamma
+        return c["k_path_p"] * err - c["k_path_d"] * heading_rate_dps, gamma
 
 
 def path_attitude(c, bank_deg, gamma_deg, roll_deg, pitch_deg, roll_rate_dps, pitch_rate_dps):

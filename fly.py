@@ -216,8 +216,10 @@ class LiveSim:
         if self.mission:
             # GPS course at and above 5 m/s, compass heading below, as in main.cpp
             heading = self.course_deg if self.ground_speed >= 5.0 else math.degrees(yaw) % 360.0
-            steer = self.path.step(C.PATH_DEFAULTS, *self.gps_ne, heading, elev_stick, rud_stick,
-                                   attitude[0], self.baro_alt, self.ground_speed)
+            _, q_body, r_body = ac.omega
+            heading_rate = math.degrees((q_body * math.sin(phi) + r_body * math.cos(phi)) / math.cos(theta))
+            steer = self.path.step(C.PATH_DEFAULTS, *self.gps_ne, heading, heading_rate,
+                                   elev_stick, rud_stick, attitude[0], self.baro_alt, self.ground_speed)
             self.throttle = C.cruise_throttle(C.CRUISE_DEFAULTS, self.ground_speed)
         if steer:
             elev, rud, roll_t, pitch_t = C.path_attitude(self.sam_cfg, *steer, *attitude)
