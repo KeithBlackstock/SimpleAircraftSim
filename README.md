@@ -53,14 +53,14 @@ datum table.
 
 ## Surface map
 
-`surface_map = "bench"` (the default, set in `SimpleDatums.py`) maps servo position to
-deflection with a 3-point slew map from surface angles read in SAM on a level bench:
-neutral 15 deg, full up 20 deg, full down 0 deg. It is applied to each panel's own
-travel: neutral at 1500 +/- 134.8 us (the SAM pitch trim), 205.6 us to full up,
-190.8 us to full down. Deflection is the angle minus the 15 deg neutral, so pitch
-travel is +5 / -15 deg, while yaw (one panel up, one down) is symmetric at about
-0.05 deg/us and also pitches the nose down slightly. Set `surface_map = "linear"` for
-the old 20 deg / 500 us map.
+`surface_map = "bench"` (the default, set in `SimpleDatums.py`) maps each
+panel's servo offset directly to control deflection. With S1 = S4 = 1500 us,
+the panels are straight along the stabilizer at 0 deg. Per-panel up-command
+offsets of +205.6 us and -190.8 us give +5 deg and -15 deg respectively;
+the map interpolates linearly between those points and extrapolates past them.
+Pitch therefore has +5 / -15 deg travel, while yaw (one panel up, one down) is
+symmetric at about 0.05 deg/us and also pitches the nose down slightly. Set
+`surface_map = "linear"` for the old 20 deg / 500 us map.
 
 ## Propwash (crude)
 

@@ -68,8 +68,7 @@ nu               = 0.80       # tail efficiency (neutral point and Cm_q)
 thrust       = 1.177      # N, max thrust
 h_T          = 0.017      # m, thrust line offset above CG
 phi_T_deg    = 10.0       # motor tilt, nose-down (deg)
-decalage_deg = 3.0        # tailplane incidence below wing datum (deg)
-V_cruise     = 8.0        # m/s, trim evaluation speed
+decalage_deg = 5.0        # tailplane incidence below wing datum (deg)
 
 # Mass breakdown for the inertia estimate [est]. Positions are along the
 # fuselage from the CG (+ forward), measured from the CAD meshes with the CG
@@ -232,13 +231,6 @@ Cm0           = Cm_ac + Cm0_decalage
 k_yaw   = rho * tail_surface_area * math.sin(cant) ** 2 * l_t
 k_pitch = rho * tail_surface_area * math.cos(cant) ** 2 * l_t
 
-# ========== Pitch trim (thrust moment) ==========
-q_cruise    = 0.5 * rho * V_cruise ** 2
-M_thrust    = thrust * math.cos(math.radians(phi_T_deg)) * h_T
-L_tail      = M_thrust / l_t
-alpha_t     = L_tail / (q_cruise * movable_fraction * tail_area_horiz * a_t)
-delta_e_deg = math.degrees(alpha_t) - decalage_deg
-
 # ========== Output ==========
 SITE = {  # published values on keithblackstock.github.io, for comparison
     "AR": 7.09, "Cl_alpha": 4.826, "Cm_alpha": -0.386, "V_stall": 6.70,
@@ -287,7 +279,6 @@ def main():
     print(f"  SM / MAC           = {SM:.4f}")
     print(f"  Tail area          = {tail_area * 1e4:.1f} cm^2 total, {tail_surface_area * 1e4:.1f} cm^2 movable")
     print(f"  Vertical projection= {tail_area_vert * 1e4:.1f} cm^2 (ventral {ventral_area * 1e4:.1f})")
-    print(f"  Trim deflection    = {delta_e_deg:.2f} deg at {V_cruise:.0f} m/s (after decalage)")
 
 
 if __name__ == "__main__":

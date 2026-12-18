@@ -128,7 +128,7 @@ LEVELER_DEFAULTS = {
     "max_pitch_deg": 20.0, "max_roll_deg": 30.0,
     "deadband_us": 30.0, "max_output_us": 250.0,
     "trim_pitch_deg": 6.0,                  # angle held with centered sticks (+ = nose up)
-    "trim_pitch_us": 125.0,                 # pitch subtrim after the loop, all modes (+ = nose up)
+    "trim_pitch_us": 50.0,                  # pitch subtrim after the loop, all modes (+ = nose up)
 }
 
 

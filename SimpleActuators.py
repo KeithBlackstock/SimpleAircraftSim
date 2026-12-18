@@ -18,13 +18,11 @@ if datums.surface_map not in ("bench", "linear"):
     raise ValueError(f"surface_map={datums.surface_map!r}: choose bench or linear")
 
 
-def bench_panel(up_us):
-    """3-point slew map for one panel: pulse offset toward full up, measured
-    from 1500 us -> deflection from neutral, deg (+ = trailing edge up)."""
-    u = up_us - datums.bench_neutral_us
-    if u >= 0:
-        return (datums.bench_up_deg - datums.bench_neutral_deg) * u / datums.bench_up_span_us
-    return (datums.bench_neutral_deg - datums.bench_down_deg) * u / datums.bench_down_span_us
+def bench_panel(up_offset_us):
+    """Per-panel up-command offset from 1500 us -> deflection in degrees."""
+    if up_offset_us >= 0:
+        return datums.bench_up_deflection_deg * up_offset_us / datums.bench_up_span_us
+    return datums.bench_down_deflection_deg * up_offset_us / datums.bench_down_span_us
 
 
 def bench_map(s1_us, s4_us):
@@ -41,10 +39,10 @@ def pitch_deg_to_rud_us(pitch_deg):
     if datums.surface_map == "linear":
         return -pitch_deg * datums.servo_halfspan_us / datums.surface_max_deg
     if pitch_deg >= 0:
-        u = pitch_deg * datums.bench_up_span_us / (datums.bench_up_deg - datums.bench_neutral_deg)
+        u = pitch_deg * datums.bench_up_span_us / datums.bench_up_deflection_deg
     else:
-        u = pitch_deg * datums.bench_down_span_us / (datums.bench_neutral_deg - datums.bench_down_deg)
-    return -(datums.bench_neutral_us + u)
+        u = pitch_deg * datums.bench_down_span_us / datums.bench_down_deflection_deg
+    return -u
 
 
 class Servo:
