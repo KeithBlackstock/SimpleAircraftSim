@@ -125,7 +125,7 @@ LEVELER_DEFAULTS = {
     "pitch_kd": 0.2, "roll_kd": 0.15,       # us per deg/s of Euler rate
     "pitch_ff": 0.3, "roll_ff": 0.2,        # normalized-stick fraction at level
     "pitch_sign": -1.0, "roll_sign": 1.0,
-    "max_pitch_deg": 20.0, "max_roll_deg": 30.0,
+    "max_pitch_deg": 20.0, "max_roll_deg": 35.0,
     "deadband_us": 30.0, "max_output_us": 250.0,
     "trim_pitch_deg": 6.0,                  # angle held with centered sticks (+ = nose up)
     "trim_pitch_us": 50.0,                  # pitch subtrim after the loop, all modes (+ = nose up)
@@ -194,7 +194,7 @@ PATH_DEFAULTS = {
 }
 PATH_MIN_GROUND_SPEED = 8.0                 # floor in the climb-angle conversion
 CRUISE_DEFAULTS = {"kp_us_per_mps": 50.0, "min_throttle_us": 1300.0,
-                   "max_throttle_us": 1900.0, "target_mps": 12.0}
+                   "max_throttle_us": 1900.0, "target_mps": 14.0}
 
 
 class PathMode:
