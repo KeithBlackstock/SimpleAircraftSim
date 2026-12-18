@@ -41,8 +41,9 @@ alpha_post_stall_deg = 25.0
 # CN90 ~1.2 is the textbook value for a flat plate of this aspect ratio, ~2.0
 # for 2D. Replaying the user's stall logs, 1.5 gave 4 snap rolls ~1 s apart
 # and 2.0 one wing-over; 1.8 chosen by feel in the live sim (also the value
-# that best matched the real logs' peak roll rates earlier).
-CN90                 = 1.8
+# that best matched the real logs' peak roll rates earlier). Lowered to 1.5
+# for a harsher stall: less lift and roll damping past it, same stall onset.
+CN90                 = 1.5
 alpha_flatplate_deg  = 30.0
 k_drag          = 0.005   # lumped drag coefficient
 

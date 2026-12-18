@@ -15,10 +15,10 @@
   .bar { height: 6px; background: rgba(255,255,255,0.15); border-radius: 3px; margin: 2px 0 6px; }
   .bar > div { height: 100%; background: #f2b134; border-radius: 3px; width: 0; }
   #pad { margin-top: 6px; font-size: 12px; color: #f2b134; }
-  #logbtn { pointer-events: auto; margin-top: 8px; width: 100%; padding: 5px 0; cursor: pointer;
+  #logbtn, #missionbtn { pointer-events: auto; margin-top: 8px; width: 100%; padding: 5px 0; cursor: pointer;
             font: 600 12px Inter, system-ui, sans-serif; color: #f2f4f7; background: rgba(255,255,255,0.12);
             border: 1px solid rgba(255,255,255,0.35); border-radius: 5px; }
-  #logbtn.rec { background: rgba(255,255,255,0.85); color: #10131a; }
+  #logbtn.rec, #missionbtn.rec { background: rgba(255,255,255,0.85); color: #10131a; }
   #lognote { font-size: 11px; color: #a3a8b0; margin-top: 3px; word-break: break-all; }
   #banner { position: fixed; top: 40%; width: 100%; text-align: center; font: 700 34px Inter, system-ui, sans-serif;
             color: #fff; text-shadow: 0 2px 8px rgba(0,0,0,0.5); display: none; pointer-events: none; }
@@ -45,14 +45,14 @@
   <div class="row"><span class="k">SAM pitch trim</span><span id="trim">–</span></div>
   <div class="row"><span class="k">throttle</span><span id="thr">–</span></div>
   <div class="bar"><div id="thrbar"></div></div>
-  <div class="row"><span class="k">camera</span><span id="cam">ground pilot</span></div>
   <div id="pad">No gamepad: press any button on it (keyboard works meanwhile)</div>
+  <button id="missionbtn" type="button">Fly mission</button>
   <button id="logbtn" type="button">● Start log</button>
   <div id="lognote">Blackbox CSV, firmware columns + sim truth, 50 Hz</div>
 </div>
 <div id="banner">CRASHED · resetting</div>
-<div id="help">Right stick: roll / pitch · D-pad ↑↓: throttle (hold to adjust) · △: camera · Options: reset · □: log
-  &nbsp;|&nbsp; Keys: arrows, W/S throttle, [ ] trim, C camera, R reset, L log</div>
+<div id="help">Right stick: roll / pitch · D-pad ↑↓: throttle (hold to adjust) · △: mission · Options: reset · □: log
+  &nbsp;|&nbsp; Keys: arrows, W/S throttle, [ ] trim, R reset, M mission, L log</div>
 
 <script type="module">
 import * as THREE from "three";
@@ -79,23 +79,96 @@ window.addEventListener("resize", () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-// Ground, mown strip and grid (world: x east, y up, z south; the aircraft starts over the origin heading north = -z)
+// Ground and grid (world: x east, y up, z south; the aircraft starts over the origin heading north = -z)
 const ground = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000),
   new THREE.MeshLambertMaterial({ color: 0x7c9a52 }));
 ground.rotation.x = -Math.PI / 2;
 scene.add(ground);
-const strip = new THREE.Mesh(new THREE.PlaneGeometry(12, 120),
-  new THREE.MeshLambertMaterial({ color: 0x95b465 }));
-strip.rotation.x = -Math.PI / 2;
-strip.position.set(0, 0.01, -20);
-scene.add(strip);
 const grid = new THREE.GridHelper(1000, 100, 0x5f7a3c, 0x6d8a46);
 grid.position.y = 0.02;
 grid.material.transparent = true; grid.material.opacity = 0.35;
 scene.add(grid);
 
-// Ground-pilot viewpoint (no marker), 40 m behind the start point
-const PILOT = new THREE.Vector3(6, 1.7, 40);
+// Scenery: landmarks for flying routes around. Visual only, the physics never sees it.
+// Metres from the start point: [east, north, height, "pine" | "broadleaf"].
+const TREES = [
+  // slalom line, 60 m apart, 30 m right of the start heading
+  [30, 60, 9, "pine"], [30, 120, 8, "pine"], [30, 180, 10, "pine"],
+  [30, 240, 8.5, "pine"], [30, 300, 9.5, "pine"], [30, 360, 11, "pine"],
+  // isolated turn points
+  [-70, 90, 10, "broadleaf"], [-90, 210, 8, "broadleaf"], [-60, 330, 11, "broadleaf"],
+  [120, 150, 9, "broadleaf"], [130, 290, 10, "broadleaf"],
+  // loose outer treeline
+  [-190, 40, 11, "pine"], [-210, 170, 9, "broadleaf"], [-180, 300, 12, "pine"],
+  [-80, 450, 10, "pine"], [60, 470, 9, "broadleaf"], [190, 410, 12, "pine"],
+  [230, 230, 10, "broadleaf"], [210, 60, 11, "pine"], [90, -90, 9, "broadleaf"],
+];
+// [east, north, radius]
+const ROCKS = [
+  [-18, 45, 0.8], [12, 95, 0.6], [55, 150, 1.4], [-40, 160, 1.1], [8, 215, 0.9],
+  [-25, 275, 1.6], [75, 235, 1.0], [95, 340, 1.8], [-120, 130, 1.3], [-10, 390, 1.2],
+];
+function lumpy(radius, detail, amount) {                   // faceted sphere, roughened the same way every run
+  const geometry = new THREE.IcosahedronGeometry(radius, detail), pos = geometry.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i) / radius, y = pos.getY(i) / radius, z = pos.getZ(i) / radius;
+    const k = 1 + amount * Math.sin(5.1 * x + 1.3) * Math.sin(4.3 * y + 0.7) * Math.sin(4.7 * z + 2.1);
+    pos.setXYZ(i, pos.getX(i) * k, pos.getY(i) * k, pos.getZ(i) * k);
+  }
+  geometry.computeVertexNormals();
+  return geometry;
+}
+const flat = (color) => new THREE.MeshLambertMaterial({ color, flatShading: true });
+const barkMat = flat(0x6b5540), rockGeo = lumpy(1, 1, 0.35);
+const rockMats = [flat(0x8d8c86), flat(0x7b7a75)];
+const pineMats = [flat(0x3f6b45), flat(0x4a774c), flat(0x375f40)];
+const leafMats = [flat(0x5f8a45), flat(0x6d954c), flat(0x557d40)];
+// Unit-height parts [geometry, x, y, z], scaled by the tree's height
+const treeParts = {
+  pine: [[new THREE.ConeGeometry(0.22, 0.42, 8), 0, 0.37, 0], [new THREE.ConeGeometry(0.17, 0.36, 8), 0, 0.60, 0],
+         [new THREE.ConeGeometry(0.11, 0.28, 8), 0, 0.86, 0]],
+  broadleaf: [[lumpy(0.27, 1, 0.3), 0, 0.68, 0], [lumpy(0.19, 1, 0.3), 0.17, 0.55, 0.06], [lumpy(0.18, 1, 0.3), -0.15, 0.57, -0.08]],
+};
+const trunkGeo = new THREE.CylinderGeometry(0.018, 0.03, 0.5, 7);
+TREES.forEach(([east, north, height, kind], i) => {
+  const tree = new THREE.Group(), leaves = (kind === "pine" ? pineMats : leafMats)[i % 3];
+  const trunk = new THREE.Mesh(trunkGeo, barkMat);
+  trunk.position.y = 0.25;
+  tree.add(trunk);
+  for (const [geometry, x, y, z] of treeParts[kind]) {
+    const part = new THREE.Mesh(geometry, leaves);
+    part.position.set(x, y, z);
+    tree.add(part);
+  }
+  tree.position.set(east, 0, -north);
+  tree.rotation.y = i * 2.4;
+  tree.scale.setScalar(height);
+  scene.add(tree);
+});
+ROCKS.forEach(([east, north, radius], i) => {
+  const rock = new THREE.Mesh(rockGeo, rockMats[i % 2]);
+  rock.position.set(east, radius * 0.25, -north);          // partly buried
+  rock.rotation.y = i * 1.9;
+  rock.scale.set(radius * 1.2, radius * 0.7, radius);
+  scene.add(rock);
+});
+
+// Mission waypoints, sent by fly.py: orbs the size of PATH's capture radius
+const orbs = [];
+function buildOrbs({ en, alt, radius }) {
+  for (const orb of orbs.splice(0)) scene.remove(orb);
+  for (const [east, north] of en) {
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(radius, 32, 20),
+      new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide }));
+    orb.position.set(east, alt, -north);
+    scene.add(orb);
+    orbs.push(orb);
+  }
+}
+function shadeOrbs(mission, leg) {                         // current one brightest, passed ones faint
+  const on = mission !== "off";
+  orbs.forEach((orb, i) => { orb.material.opacity = !on ? 0.3 : i < leg ? 0.08 : i === leg ? 0.45 : 0.22; });
+}
 
 // Aircraft (placeholder until the mesh arrives)
 const plane = new THREE.Group();
@@ -251,7 +324,7 @@ function connect() {
   ws = new WebSocket(`ws://${location.host}/ws`);
   ws.onmessage = (ev) => {
     const d = JSON.parse(ev.data);
-    if (d.type === "hello") { surfaceInfo = d.surfaces || []; rigSurfaces(); }
+    if (d.type === "hello") { surfaceInfo = d.surfaces || []; rigSurfaces(); if (d.orbs) buildOrbs(d.orbs); }
     if (d.type === "hello") $("title").textContent = `SimpleAircraftSim · ${d.airframe} ${d.mass_g} g · SAM`;
     else if (d.type === "log_saved") {
       if (d.name) {
@@ -275,23 +348,24 @@ connect();
 const poses = [];                                          // recent states, oldest first
 const send = (o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
 const toggleLog = () => send({ type: "log" });
+const toggleMission = () => send({ type: "mission" });
+$("missionbtn").addEventListener("click", (e) => { toggleMission(); e.currentTarget.blur(); });
 $("logbtn").addEventListener("click", (e) => { toggleLog(); e.currentTarget.blur(); });
 
 // ---------- input ----------
 const keys = new Set();
-let latchedThrottle = 0, camMode = "pilot";
+let latchedThrottle = 0;
 const prevButtons = {};
 window.addEventListener("keydown", (e) => {
   keys.add(e.key);
   if (e.key === "r" || e.key === "R") send({ type: "reset" });
-  if (e.key === "c" || e.key === "C") toggleCam();
   if (e.key === "l" || e.key === "L") toggleLog();
+  if ((e.key === "m" || e.key === "M") && !e.repeat) toggleMission();
   if (e.key === "[") send({ type: "trim", delta: -0.5 });
   if (e.key === "]") send({ type: "trim", delta: 0.5 });
   if (e.key.startsWith("Arrow")) e.preventDefault();
 });
 window.addEventListener("keyup", (e) => keys.delete(e.key));
-function toggleCam() { camMode = camMode === "pilot" ? "chase" : "pilot"; $("cam").textContent = camMode === "pilot" ? "ground pilot" : "chase"; }
 const dz = (v, d = 0.06) => (Math.abs(v) < d ? 0 : Math.sign(v) * (Math.abs(v) - d) / (1 - d));
 
 function readInput(dtSec) {
@@ -306,7 +380,7 @@ function readInput(dtSec) {
     if (pressed(12)) latchedThrottle = Math.min(1, latchedThrottle + 0.6 * dtSec);
     if (pressed(13)) latchedThrottle = Math.max(0, latchedThrottle - 0.6 * dtSec);
     const edge = (i, fn) => { const b = pressed(i); if (b && !prevButtons[i]) fn(); prevButtons[i] = b; };
-    edge(3, toggleCam);
+    edge(3, toggleMission);
     edge(9, () => send({ type: "reset" }));
     edge(2, toggleLog);
   }
@@ -343,7 +417,7 @@ function blendedPose(dtSec) {
 
 // ---------- loop ----------
 const tmp = new THREE.Vector3(), fwd = new THREE.Vector3(), chasePos = new THREE.Vector3(), chaseAim = new THREE.Vector3();
-let chaseSnap = true;                                      // jump to the plane on entry or reset instead of sweeping
+let chaseSnap = true;                                      // jump to the plane at start or reset instead of sweeping
 let last = performance.now();
 function frame(now) {
   const dtSec = Math.min(0.1, (now - last) / 1000); last = now;
@@ -362,28 +436,18 @@ function frame(now) {
     shadow.scale.set(s, s, s);
     shadow.material.opacity = Math.max(0.06, 0.35 - p[1] * 0.006);
 
-    if (camMode === "pilot") {
-      chaseSnap = true;
-      camera.position.copy(PILOT);
-      camera.lookAt(tmp);
-      const dist = PILOT.distanceTo(tmp);
-      camera.fov = THREE.MathUtils.clamp(60 * 18 / Math.max(dist, 1), 12, 60);
-    } else {
-      // Chase along the flight direction: use recent trail as the velocity proxy
-      const i = Math.min(trailN - 1, 12);
-      if (i > 0) fwd.set(p[0] - trailPos[i * 3], 0, p[2] - trailPos[i * 3 + 2]).normalize();
-      else fwd.set(0, 0, -1);
-      const want = tmp.clone().addScaledVector(fwd, -4).add(new THREE.Vector3(0, 1.2, 0));
-      // Same smoothing on position and aim, so stepped state updates don't shake the view
-      const k = chaseSnap ? 1 : 1 - Math.exp(-dtSec * 4);
-      chaseSnap = false;
-      chasePos.lerp(want, k);
-      chaseAim.lerp(tmp, k);
-      camera.position.copy(chasePos);
-      camera.lookAt(chaseAim);
-      camera.fov = 60;
-    }
-    camera.updateProjectionMatrix();
+    // Chase along the flight direction: use recent trail as the velocity proxy
+    const i = Math.min(trailN - 1, 12);
+    if (i > 0) fwd.set(p[0] - trailPos[i * 3], 0, p[2] - trailPos[i * 3 + 2]).normalize();
+    else fwd.set(0, 0, -1);
+    const want = tmp.clone().addScaledVector(fwd, -4).add(new THREE.Vector3(0, 1.2, 0));
+    // Same smoothing on position and aim, so stepped state updates don't shake the view
+    const k = chaseSnap ? 1 : 1 - Math.exp(-dtSec * 4);
+    chaseSnap = false;
+    chasePos.lerp(want, k);
+    chaseAim.lerp(tmp, k);
+    camera.position.copy(chasePos);
+    camera.lookAt(chaseAim);
 
     const fmt = (v, u = "") => (v === null || v === undefined ? "–" : `${v.toFixed(1)}${u}`);
     $("spd").textContent = `${state.speed.toFixed(1)} m/s`;
@@ -397,6 +461,12 @@ function frame(now) {
     $("thr").textContent = `${Math.round(state.throttle * 100)} %`;
     $("thrbar").style.width = `${state.throttle * 100}%`;
     $("banner").style.display = state.crashed ? "block" : "none";
+    shadeOrbs(state.mission, state.leg);
+    const mb = $("missionbtn");
+    mb.classList.toggle("rec", state.mission !== "off");
+    mb.textContent = { off: "Fly mission", path: `■ Stop mission · orb ${state.leg + 1} of ${orbs.length}`,
+      tip: "■ Stop mission · over-banked, leveling", finished: "■ Stop mission · route done, holding",
+      aborted: "■ Stop mission · stick abort, Cruise still on" }[state.mission];
     const lb = $("logbtn");
     lb.classList.toggle("rec", !!state.logging);
     lb.textContent = state.logging ? `■ Stop log · ${(state.log_rows / 50).toFixed(1)} s` : "● Start log";

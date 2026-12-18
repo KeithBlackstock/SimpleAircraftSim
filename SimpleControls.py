@@ -167,3 +167,79 @@ def sam(c, elev_stick_us, rud_stick_us, roll_deg, pitch_deg, roll_rate_dps, pitc
                           c["roll_sign"], c["roll_kp"], c["roll_kd"], c["roll_ff"],
                           0.0, LEVELER_DEFAULTS["max_roll_deg"], full_unwind_ff=ROLL_FF_UNWIND)
     return elev, rud - c["trim_pitch_us"], roll_t, pitch_t
+
+
+# ---------------------------------------------------------------------------
+# PATH (path_mode.hpp) and Cruise (cruise_mode.hpp), firmware defaults
+# (Pilot_3 00cc634). Positions are metres north/east instead of lat/lon.
+# ---------------------------------------------------------------------------
+PATH_DEFAULTS = {
+    "k_path": 0.5,                          # bank deg per deg of heading error
+    "capture_radius_m": 10.0,               # horizontal distance that counts as reached
+    "abort_deadband_us": 100.0,             # either stick past this hands back to SAM
+    "tip_bank_deg": 40.0,                   # bank past this suspends PATH until level again
+    "k_h": 0.2,                             # altitude error -> climb command, 1/s
+    "climb_max_mps": 1.0, "descent_max_mps": 1.0,
+}
+PATH_MIN_GROUND_SPEED = 8.0                 # floor in the climb-angle conversion
+CRUISE_DEFAULTS = {"kp_us_per_mps": 50.0, "min_throttle_us": 1300.0,
+                   "max_throttle_us": 1900.0, "target_mps": 12.0}
+
+
+class PathMode:
+    """path_mode::step. A fresh engagement starts at the first waypoint and
+    holds the altitude it engaged at; a stick abort latches until disengage()."""
+    def __init__(self, waypoints):
+        self.waypoints = list(waypoints)    # (north, east) in metres
+        self.disengage()
+
+    def disengage(self):
+        self.engaged = self.aborted = self.tip = False
+        self.leg, self.target_altitude = 0, 0.0
+
+    @property
+    def finished(self):
+        return self.leg >= len(self.waypoints)
+
+    def step(self, c, north, east, heading_deg, roll_us, pitch_us, roll_deg, altitude, ground_speed):
+        """(bank_deg, gamma_deg) while steering, None when plain SAM should fly."""
+        if not self.engaged and not self.tip and not self.aborted:
+            self.engaged, self.leg, self.target_altitude = True, 0, altitude
+        if self.aborted or max(abs(roll_us), abs(pitch_us)) > c["abort_deadband_us"]:
+            self.engaged, self.tip, self.aborted = False, False, True
+            return None
+        if c["tip_bank_deg"] > 0.0:
+            self.tip = abs(roll_deg) > c["tip_bank_deg"]
+            self.engaged = not self.tip
+            if self.tip:
+                return None
+        climb = float(np.clip(c["k_h"] * (self.target_altitude - altitude),
+                              -c["descent_max_mps"], c["climb_max_mps"]))
+        gamma = float(np.degrees(np.arcsin(climb / max(ground_speed, PATH_MIN_GROUND_SPEED))))
+        while not self.finished:
+            dn, de = self.waypoints[self.leg][0] - north, self.waypoints[self.leg][1] - east
+            if np.hypot(dn, de) > c["capture_radius_m"]:
+                break
+            self.leg += 1
+        if self.finished:
+            return 0.0, gamma               # wings level, hold altitude
+        err = (float(np.degrees(np.arctan2(de, dn))) - heading_deg + 180.0) % 360.0 - 180.0
+        return c["k_path"] * err, gamma
+
+
+def path_attitude(c, bank_deg, gamma_deg, roll_deg, pitch_deg, roll_rate_dps, pitch_rate_dps):
+    """SAM's angle loops driven by PATH (roll_angle / pitch_angle): no stick
+    feedforward, and level pitch trim raised by 1/cos(roll). Returns as sam()."""
+    lim = c["max_output_us"]
+    roll_t = float(np.clip(bank_deg, -c["max_roll_deg"], c["max_roll_deg"]))
+    pitch_t = c["trim_pitch_deg"] / float(np.clip(np.cos(np.radians(roll_deg)), 0.5, 1.0)) + gamma_deg
+    elev = -c["roll_sign"] * (soft_p(c["roll_kp"], roll_deg - roll_t) + c["roll_kd"] * roll_rate_dps)
+    rud = -c["pitch_sign"] * (soft_p(c["pitch_kp"], pitch_deg - pitch_t) + c["pitch_kd"] * pitch_rate_dps)
+    return (float(np.clip(elev, -lim, lim)), float(np.clip(rud, -lim, lim)) - c["trim_pitch_us"],
+            roll_t, pitch_t)
+
+
+def cruise_throttle(c, ground_speed):
+    """Cruise speed hold on GPS ground speed, as a 0-1 throttle."""
+    us = c["min_throttle_us"] + c["kp_us_per_mps"] * (c["target_mps"] - ground_speed)
+    return (float(np.clip(us, c["min_throttle_us"], c["max_throttle_us"])) - 1000.0) / 1000.0

@@ -9,10 +9,10 @@ Controls (Mode 2, like the transmitter):
     Right stick X     roll request   (ch1, common slot)
     Right stick Y     pitch request  (ch2; push = nose down)
     D-pad up/down     latching throttle (hold to adjust, release to keep setting)
-    Triangle          camera: ground pilot / chase
     Options           reset (also automatic 2 s after a crash)
+    Triangle          fly mission on/off (PATH + Cruise; also the HUD button)
     Square            blackbox log start/stop (also the HUD button); saves logs/sim_blackbox_*.csv
-Keyboard fallback: arrows = sticks, W/S = throttle, [ / ] = trim, C = camera, R = reset, L = log.
+Keyboard fallback: arrows = sticks, W/S = throttle, [ / ] = trim, R = reset, M = mission, L = log.
 
 Usage:
     python fly.py                                   # Glass Box physics and mesh
@@ -65,11 +65,18 @@ LOG_COLS = ["elapsed_s", "seq", "pitch_deg", "pitch_target_deg", "pitch_rate_dps
             "pitch_kp", "roll_kp", "pitch_kd", "roll_kd", "pitch_ff", "roll_ff", "max_pitch_deg", "max_roll_deg",
             "sim_t_s", "airspeed_mps", "alpha_deg", "beta_deg", "p_dps", "q_dps", "r_dps",
             "elev_us", "rud_us", "d1_deg", "d4_deg", "throttle", "stick_roll", "stick_pitch",
-            "cl_left", "cl_right", "crashed"]
+            "cl_left", "cl_right", "crashed", "mission", "path_leg"]
 CFG_COLS = LOG_COLS[16:24]
 SEND_HZ = 60.0
 CRASH_RESET_S = 2.0
 START = {"altitude": 10.0, "speed": 10.0, "heading_deg": 0.0}
+# Slalom waypoints (east, north) in m: alternate sides of the pine line in fly.html.
+# PATH captures them by horizontal distance and holds the altitude it was engaged at;
+# MISSION_ALT is only the height the orbs are drawn at.
+MISSION = [(10.0, 120.0), (50.0, 240.0), (10.0, 360.0)]
+MISSION_ALT = 15.0
+SENSOR_DT = 0.1         # GPS and baro updates reach PATH and Cruise at 10 Hz, as on the plane
+BARO_LPF_HZ = 1.0       # firmware kAltitudeLpfHz
 
 
 def prepare_mesh(path, body_from_mesh, np, measured=None):
@@ -161,21 +168,63 @@ class LiveSim:
         self.ac = self.M.Aircraft(START["altitude"], START["speed"], None, 0.0, START["heading_deg"])
         self.crash_time = None
         self.last = {}
+        self.mission = False            # PATH + Cruise requested
+        self.path = self.C.PathMode([(n, e) for e, n in MISSION])
+        self.throttle = self.sticks["throttle"]
+        self.baro_alt = START["altitude"]
+        self.next_sensor_t = 0.0
+        self.read_sensors()
+
+    def read_sensors(self):
+        """GPS and filtered baro as PATH and Cruise see them (ideal, but 10 Hz)."""
+        ac = self.ac
+        if ac.t < self.next_sensor_t - 1e-9:
+            return
+        self.next_sensor_t = ac.t + SENSOR_DT
+        self.gps_ne = float(ac.pos[0]), float(ac.pos[1])
+        v_n, v_e = float(ac.velocity[0]), float(ac.velocity[1])
+        self.ground_speed = math.hypot(v_n, v_e)
+        self.course_deg = math.degrees(math.atan2(v_e, v_n)) % 360.0
+        a = SENSOR_DT / (1.0 / (2.0 * math.pi * BARO_LPF_HZ) + SENSOR_DT)
+        self.baro_alt += a * (-float(ac.pos[2]) - self.baro_alt)
+
+    def toggle_mission(self):
+        self.mission = not self.mission
+        self.path.disengage()
+
+    def mission_state(self):
+        if not self.mission:
+            return "off"
+        if self.path.aborted:
+            return "aborted"
+        if self.path.tip:
+            return "tip"
+        return "finished" if self.path.finished else "path"
 
     def step(self):
         np, C = self.np, self.C
         ac = self.ac
         if ac.crashed:
             return
-        _, theta, phi = ac.euler()
+        yaw, theta, phi = ac.euler()
         phi_dot, theta_dot = ac.euler_rates()
         elev_stick = self.sticks["roll"] * C.STICK_FULL_US
         rud_stick = self.sticks["pitch"] * C.STICK_FULL_US
-        elev, rud, roll_t, pitch_t = C.sam(self.sam_cfg, elev_stick, rud_stick,
-                                           math.degrees(phi), math.degrees(theta),
-                                           math.degrees(phi_dot), math.degrees(theta_dot))
+        attitude = (math.degrees(phi), math.degrees(theta), math.degrees(phi_dot), math.degrees(theta_dot))
+        self.read_sensors()
+        steer, self.throttle = None, self.sticks["throttle"]
+        if self.mission:
+            # GPS course at and above 5 m/s, compass heading below, as in main.cpp
+            heading = self.course_deg if self.ground_speed >= 5.0 else math.degrees(yaw) % 360.0
+            steer = self.path.step(C.PATH_DEFAULTS, *self.gps_ne, heading, elev_stick, rud_stick,
+                                   attitude[0], self.baro_alt, self.ground_speed)
+            self.throttle = C.cruise_throttle(C.CRUISE_DEFAULTS, self.ground_speed)
+        if steer:
+            elev, rud, roll_t, pitch_t = C.path_attitude(self.sam_cfg, *steer, *attitude)
+        else:                           # no mission, stick abort or TIP: plain SAM
+            elev, rud, roll_t, pitch_t = C.sam(self.sam_cfg, elev_stick, rud_stick, *attitude)
         omega = ac.omega.copy()
-        info = ac.step(PHYS_DT, elev, rud, self.sticks["throttle"])
+        info = ac.step(PHYS_DT, elev, rud, self.throttle)
         if info is not None:
             self.last = dict(info, elev=elev, rud=rud, roll_t=roll_t, pitch_t=pitch_t)
             if self.log_rows is not None:
@@ -197,7 +246,7 @@ class LiveSim:
         north, east, down = ac.pos
         v_n, v_e = ac.velocity[0], ac.velocity[1]
         s1, s4 = ac.ruddervators.pulses
-        thr = self.sticks["throttle"]
+        thr = self.throttle
         r = lambda x, n=3: round(float(x), n)
         self.log_rows.append([
             r(time.monotonic() - self.log_t0), len(self.log_rows),
@@ -212,6 +261,7 @@ class LiveSim:
             r(elev, 1), r(rud, 1), r(info["d1"]), r(info["d4"]), r(thr),
             r(self.sticks["roll"]), r(self.sticks["pitch"]),
             r(info["cl_left"]), r(info["cl_right"]), int(ac.crashed),
+            self.mission_state(), self.path.leg,
         ])
 
     def stop_log(self):
@@ -258,7 +308,8 @@ class LiveSim:
             # effective ruddervator deflections (deg): pitch + = nose up, yaw + = nose right
             "pe": round(self.Ruddervators.effective(L.get("d1", 0.0), L.get("d4", 0.0))[0], 2),
             "ye": round(self.Ruddervators.effective(L.get("d1", 0.0), L.get("d4", 0.0))[1], 2),
-            "throttle": round(self.sticks["throttle"], 3),
+            "throttle": round(self.throttle, 3),
+            "mission": self.mission_state(), "leg": self.path.leg,
             "trim_deg": self.sam_cfg["trim_pitch_deg"],
             "crashed": ac.crashed,
             "logging": self.log_rows is not None,
@@ -296,7 +347,9 @@ async def run(args):
         clients.add(ws)
         await ws.send_json({"type": "hello", "airframe": calc.AIRFRAME,
                             "mass_g": round(calc.mass * 1000), "model": model_path.name,
-                            "surfaces": surfaces})
+                            "surfaces": surfaces,
+                            "orbs": {"en": MISSION, "alt": MISSION_ALT,
+                                     "radius": C.PATH_DEFAULTS["capture_radius_m"]}})
         try:
             async for msg in ws:
                 if msg.type != WSMsgType.TEXT:
@@ -309,6 +362,8 @@ async def run(args):
                     sim.sticks["throttle"] = max(0.0, min(1.0, float(d.get("throttle", 0.0))))
                 elif kind == "reset":
                     sim.reset()
+                elif kind == "mission":
+                    sim.toggle_mission()
                 elif kind == "log":
                     if sim.log_rows is None:
                         sim.start_log()
