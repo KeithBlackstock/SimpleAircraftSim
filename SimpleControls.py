@@ -188,7 +188,7 @@ PATH_DEFAULTS = {
     "k_path": 0.5,                          # bank deg per deg of heading error
     "capture_radius_m": 10.0,               # horizontal distance that counts as reached
     "abort_deadband_us": 100.0,             # either stick past this hands back to SAM
-    "tip_bank_deg": 40.0,                   # bank past this suspends PATH until level again
+    "tip_bank_deg": 45.0,                   # bank past this suspends PATH until level again
     "k_h": 0.2,                             # altitude error -> climb command, 1/s
     "climb_max_mps": 1.0, "descent_max_mps": 1.0,
 }
