@@ -227,9 +227,26 @@ function pushTrail(p, right, up, speed) {
   }
 }
 
+// Fade the ribbon in over the first FADE_IN_M behind the drawn plane, every frame, so
+// new samples appear invisible instead of popping in at the state rate.
+const FADE_IN_M = 1.5;
+function fadeRibbonHead(p) {
+  for (let i = 0; i < trailN; i++) {
+    const d = Math.hypot(p[0] - trailPos[i * 3], p[1] - trailPos[i * 3 + 1], p[2] - trailPos[i * 3 + 2]);
+    const alpha = Math.min(THREE.MathUtils.smoothstep(d, 0, FADE_IN_M), (trailN - 1 - i) / FADE);
+    for (let side = 0; side < 2; side++) {
+      ribbonColor[(i * 2 + side) * 4 + 3] = alpha;
+      edgeColor[side][i * 4 + 3] = alpha;
+    }
+    if (d >= FADE_IN_M) break;                             // the rest already has its tail fade
+  }
+  ribbonGeo.attributes.color.needsUpdate = true;
+  for (const geometry of edgeGeos) geometry.attributes.color.needsUpdate = true;
+}
+
 // ---------- link ----------
 const $ = (id) => document.getElementById(id);
-let ws, state = null, lastTrailT = -1;
+let ws, state = null;                                      // newest state: HUD only; the scene draws blendedPose()
 function connect() {
   ws = new WebSocket(`ws://${location.host}/ws`);
   ws.onmessage = (ev) => {
@@ -245,13 +262,17 @@ function connect() {
       } else $("lognote").textContent = "Nothing recorded; no CSV written.";
     }
     else if (d.type === "state") {
-      if (state && d.t < state.t) clearTrail();
+      if (state && d.t < state.t) { clearTrail(); chaseSnap = true; poses.length = 0; }
+      if (state && d.t === state.t) poses.pop();           // sim time stopped (crash): replace, don't queue
+      poses.push(d);
+      if (poses.length > 60) poses.shift();                // hidden tab: no frames are consuming them
       state = d;
     }
   };
   ws.onclose = () => { $("pad").textContent = "Sim disconnected; retrying…"; setTimeout(connect, 1000); };
 }
 connect();
+const poses = [];                                          // recent states, oldest first
 const send = (o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
 const toggleLog = () => send({ type: "log" });
 $("logbtn").addEventListener("click", (e) => { toggleLog(); e.currentTarget.blur(); });
@@ -299,8 +320,30 @@ function readInput(dtSec) {
   return { roll: Math.max(-1, Math.min(1, roll)), pitch: Math.max(-1, Math.min(1, pitch)), throttle: latchedThrottle };
 }
 
+// ---------- pose blend ----------
+// States arrive at ~32 Hz in uneven 30/40 ms sim steps. Draw BLEND_DELAY behind the
+// newest one on a smooth sim-time clock, blending linearly between the two around it.
+const BLEND_DELAY = 0.03;
+let playT = 0;
+const mix = (a, b, u) => a.map((v, i) => v + (b[i] - v) * u);
+function blendedPose(dtSec) {
+  const newest = poses[poses.length - 1];
+  const behind = newest.t - BLEND_DELAY - playT - dtSec;
+  playT += dtSec + behind * (Math.abs(behind) > 0.25 ? 1 : Math.min(1, dtSec * 2));   // drift slowly, jump if far off
+  playT = Math.min(playT, newest.t);
+  while (poses.length > 2 && poses[1].t <= playT) {
+    poses.shift();
+    pushTrail(poses[0].pos, poses[0].right, poses[0].up, poses[0].speed);             // ribbon follows the drawn plane
+  }
+  const a = poses[0], b = poses[1] || a;
+  const u = b.t > a.t ? Math.max(0, Math.min(1, (playT - a.t) / (b.t - a.t))) : 1;
+  return { matrix: mix(a.matrix, b.matrix, u), pos: mix(a.pos, b.pos, u),
+           pe: a.pe + (b.pe - a.pe) * u, ye: a.ye + (b.ye - a.ye) * u };
+}
+
 // ---------- loop ----------
-const tmp = new THREE.Vector3(), fwd = new THREE.Vector3(), chasePos = new THREE.Vector3(0, 12, 8);
+const tmp = new THREE.Vector3(), fwd = new THREE.Vector3(), chasePos = new THREE.Vector3(), chaseAim = new THREE.Vector3();
+let chaseSnap = true;                                      // jump to the plane on entry or reset instead of sweeping
 let last = performance.now();
 function frame(now) {
   const dtSec = Math.min(0.1, (now - last) / 1000); last = now;
@@ -308,17 +351,19 @@ function frame(now) {
   send({ type: "sticks", ...inp });
 
   if (state) {
-    plane.matrix.fromArray(state.matrix);
-    poseSurfaces(state.pe || 0, state.ye || 0);
-    const p = state.pos;
+    const pose = blendedPose(dtSec);
+    plane.matrix.fromArray(pose.matrix);
+    poseSurfaces(pose.pe, pose.ye);
+    const p = pose.pos;
+    fadeRibbonHead(p);
     tmp.set(p[0], p[1], p[2]);
     shadow.position.set(p[0], 0.03, p[2]);
     const s = 1 + Math.max(0, p[1]) * 0.02;
     shadow.scale.set(s, s, s);
     shadow.material.opacity = Math.max(0.06, 0.35 - p[1] * 0.006);
-    if (state.t !== lastTrailT) { pushTrail(p, state.right, state.up, state.speed); lastTrailT = state.t; }
 
     if (camMode === "pilot") {
+      chaseSnap = true;
       camera.position.copy(PILOT);
       camera.lookAt(tmp);
       const dist = PILOT.distanceTo(tmp);
@@ -329,9 +374,13 @@ function frame(now) {
       if (i > 0) fwd.set(p[0] - trailPos[i * 3], 0, p[2] - trailPos[i * 3 + 2]).normalize();
       else fwd.set(0, 0, -1);
       const want = tmp.clone().addScaledVector(fwd, -4).add(new THREE.Vector3(0, 1.2, 0));
-      chasePos.lerp(want, 1 - Math.exp(-dtSec * 4));
+      // Same smoothing on position and aim, so stepped state updates don't shake the view
+      const k = chaseSnap ? 1 : 1 - Math.exp(-dtSec * 4);
+      chaseSnap = false;
+      chasePos.lerp(want, k);
+      chaseAim.lerp(tmp, k);
       camera.position.copy(chasePos);
-      camera.lookAt(tmp);
+      camera.lookAt(chaseAim);
       camera.fov = 60;
     }
     camera.updateProjectionMatrix();
