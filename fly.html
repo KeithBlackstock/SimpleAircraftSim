@@ -52,11 +52,12 @@
 </div>
 <div id="banner">CRASHED · resetting</div>
 <div id="help">Right stick: roll / pitch · D-pad ↑↓: throttle (hold to adjust) · △: mission · Options: reset · □: log
-  &nbsp;|&nbsp; Keys: arrows, W/S throttle, [ ] trim, R reset, M mission, L log</div>
+  &nbsp;|&nbsp; Keys: arrows, W/S throttle, [ ] trim, R reset, M mission, L log, O orbit (drag), C chase</div>
 
 <script type="module">
 import * as THREE from "three";
 import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
 // ---------- scene ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -73,6 +74,12 @@ sun.position.set(-120, 200, 80);
 scene.add(sun);
 
 const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.05, 2000);
+const orbit = new OrbitControls(camera, renderer.domElement);
+orbit.enabled = false;
+orbit.enableDamping = true;
+orbit.enablePan = false;
+orbit.enableZoom = false;
+let orbitMode = false, orbitSnap = true;
 window.addEventListener("resize", () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
@@ -153,21 +160,21 @@ ROCKS.forEach(([east, north, radius], i) => {
   scene.add(rock);
 });
 
-// Mission waypoints, sent by fly.py: orbs the size of PATH's capture radius
-const orbs = [];
-function buildOrbs({ en, alt, radius }) {
-  for (const orb of orbs.splice(0)) scene.remove(orb);
+// Mission waypoints, sent by fly.py: vertical cylinders use PATH's capture radius
+const markers = [];
+function buildMarkers({ en, alt, radius }) {
+  for (const marker of markers.splice(0)) scene.remove(marker);
   for (const [east, north] of en) {
-    const orb = new THREE.Mesh(new THREE.SphereGeometry(radius, 32, 20),
+    const marker = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, alt * 2, 32, 1, true),
       new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide }));
-    orb.position.set(east, alt, -north);
-    scene.add(orb);
-    orbs.push(orb);
+    marker.position.set(east, alt, -north);
+    scene.add(marker);
+    markers.push(marker);
   }
 }
-function shadeOrbs(mission, leg) {                         // current one brightest, passed ones faint
+function shadeMarkers(mission, leg) {                     // current one brightest, passed ones faint
   const on = mission !== "off";
-  orbs.forEach((orb, i) => { orb.material.opacity = !on ? 0.3 : i < leg ? 0.08 : i === leg ? 0.45 : 0.22; });
+  markers.forEach((marker, i) => { marker.material.opacity = !on ? 0.3 : i < leg ? 0.08 : i === leg ? 0.45 : 0.22; });
 }
 
 // Aircraft (placeholder until the mesh arrives)
@@ -324,7 +331,7 @@ function connect() {
   ws = new WebSocket(`ws://${location.host}/ws`);
   ws.onmessage = (ev) => {
     const d = JSON.parse(ev.data);
-    if (d.type === "hello") { surfaceInfo = d.surfaces || []; rigSurfaces(); if (d.orbs) buildOrbs(d.orbs); }
+    if (d.type === "hello") { surfaceInfo = d.surfaces || []; rigSurfaces(); if (d.orbs) buildMarkers(d.orbs); }
     if (d.type === "hello") $("title").textContent = `SimpleAircraftSim · ${d.airframe} ${d.mass_g} g · SAM`;
     else if (d.type === "log_saved") {
       if (d.name) {
@@ -361,6 +368,16 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "r" || e.key === "R") send({ type: "reset" });
   if (e.key === "l" || e.key === "L") toggleLog();
   if ((e.key === "m" || e.key === "M") && !e.repeat) toggleMission();
+  if ((e.key === "o" || e.key === "O") && !e.repeat) {
+    orbitMode = true;
+    orbitSnap = true;
+    orbit.enabled = true;
+  }
+  if ((e.key === "c" || e.key === "C") && !e.repeat) {
+    orbitMode = false;
+    orbit.enabled = false;
+    chaseSnap = true;
+  }
   if (e.key === "[") send({ type: "trim", delta: -0.5 });
   if (e.key === "]") send({ type: "trim", delta: 0.5 });
   if (e.key.startsWith("Arrow")) e.preventDefault();
@@ -417,6 +434,7 @@ function blendedPose(dtSec) {
 
 // ---------- loop ----------
 const tmp = new THREE.Vector3(), fwd = new THREE.Vector3(), chasePos = new THREE.Vector3(), chaseAim = new THREE.Vector3();
+const orbitLastPos = new THREE.Vector3(), orbitDelta = new THREE.Vector3();
 let chaseSnap = true;                                      // jump to the plane at start or reset instead of sweeping
 let last = performance.now();
 function frame(now) {
@@ -436,18 +454,32 @@ function frame(now) {
     shadow.scale.set(s, s, s);
     shadow.material.opacity = Math.max(0.06, 0.35 - p[1] * 0.006);
 
-    // Chase along the flight direction: use recent trail as the velocity proxy
-    const i = Math.min(trailN - 1, 12);
-    if (i > 0) fwd.set(p[0] - trailPos[i * 3], 0, p[2] - trailPos[i * 3 + 2]).normalize();
-    else fwd.set(0, 0, -1);
-    const want = tmp.clone().addScaledVector(fwd, -4).add(new THREE.Vector3(0, 1.2, 0));
-    // Same smoothing on position and aim, so stepped state updates don't shake the view
-    const k = chaseSnap ? 1 : 1 - Math.exp(-dtSec * 4);
-    chaseSnap = false;
-    chasePos.lerp(want, k);
-    chaseAim.lerp(tmp, k);
-    camera.position.copy(chasePos);
-    camera.lookAt(chaseAim);
+    if (orbitMode) {
+      if (orbitSnap) {
+        orbit.target.copy(tmp);
+        orbitLastPos.copy(tmp);
+        orbitSnap = false;
+      } else {
+        orbitDelta.subVectors(tmp, orbitLastPos);
+        camera.position.add(orbitDelta);
+        orbit.target.add(orbitDelta);
+        orbitLastPos.copy(tmp);
+      }
+      orbit.update();
+    } else {
+      // Chase along the flight direction: use recent trail as the velocity proxy
+      const i = Math.min(trailN - 1, 12);
+      if (i > 0) fwd.set(p[0] - trailPos[i * 3], 0, p[2] - trailPos[i * 3 + 2]).normalize();
+      else fwd.set(0, 0, -1);
+      const want = tmp.clone().addScaledVector(fwd, -4).add(new THREE.Vector3(0, 1.2, 0));
+      // Same smoothing on position and aim, so stepped state updates don't shake the view
+      const k = chaseSnap ? 1 : 1 - Math.exp(-dtSec * 4);
+      chaseSnap = false;
+      chasePos.lerp(want, k);
+      chaseAim.lerp(tmp, k);
+      camera.position.copy(chasePos);
+      camera.lookAt(chaseAim);
+    }
 
     const fmt = (v, u = "") => (v === null || v === undefined ? "–" : `${v.toFixed(1)}${u}`);
     $("spd").textContent = `${state.speed.toFixed(1)} m/s`;
@@ -461,10 +493,10 @@ function frame(now) {
     $("thr").textContent = `${Math.round(state.throttle * 100)} %`;
     $("thrbar").style.width = `${state.throttle * 100}%`;
     $("banner").style.display = state.crashed ? "block" : "none";
-    shadeOrbs(state.mission, state.leg);
+    shadeMarkers(state.mission, state.leg);
     const mb = $("missionbtn");
     mb.classList.toggle("rec", state.mission !== "off");
-    mb.textContent = { off: "Fly mission", path: `■ Stop mission · orb ${state.leg + 1} of ${orbs.length}`,
+    mb.textContent = { off: "Fly mission", path: `■ Stop mission · waypoint ${state.leg + 1} of ${markers.length}`,
       tip: "■ Stop mission · over-banked, leveling", finished: "■ Stop mission · route done, holding",
       aborted: "■ Stop mission · stick abort, Cruise still on" }[state.mission];
     const lb = $("logbtn");

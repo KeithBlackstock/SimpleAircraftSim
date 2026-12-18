@@ -37,6 +37,8 @@ the measured bank. Same-side stick and centered-stick behavior are unchanged. Se
 
 ### Live controls (PS4 DualShock / standard gamepad, Mode 2)
 
+Engage SAM on the ground before takeoff, then toggle it in or out as needed during flight.
+
 | Input | Action |
 |---|---|
 | Right stick X / Y | Roll / pitch angle request (SAM; push = nose down) |
@@ -44,19 +46,20 @@ the measured bank. Same-side stick and centered-stick behavior are unchanged. Se
 | Triangle | Fly mission on/off (also the HUD button) |
 | Options | Reset (also 2 s after a crash) |
 
-Keyboard fallback: arrows, W/S throttle, `[` `]` trim, R reset, M mission. Press a
-gamepad button on the page once so the browser exposes the pad. Starts 10 m up
-at 10 m/s, heading north. Needs `aiohttp`; the page loads Three.js from a CDN.
+Keyboard fallback: arrows, W/S throttle, `[` `]` trim, R reset, M mission, L log,
+O orbit camera, C chase camera. In orbit view, drag to swing around the aircraft; the view
+follows the aircraft. Press a gamepad button on the page once so the browser exposes the pad.
+Starts 10 m up at 10 m/s, heading north. Needs `aiohttp`; the page loads Three.js from a CDN.
 
 The field has 20 trees and 10 rocks as route landmarks, at fixed positions listed in
 `TREES` and `ROCKS` in `fly.html`. They are visual only: the plane flies through them.
 
 **Fly mission** engages PATH and Cruise from the plane's current state and flies the three
-translucent orbs, a slalom set by `MISSION` in `fly.py`. Both are ports of the firmware
+translucent cylinders, a slalom set by `MISSION` in `fly.py`. Both are ports of the firmware
 modes with its defaults, fed ideal GPS and baro at 10 Hz. As on the plane, PATH holds the
-altitude it was engaged at (the orbs are drawn at 15 m, with its 10 m capture radius), a
+altitude it was engaged at (the cylinders are drawn at 15 m, with its 10 m capture radius), a
 stick input past 100 us hands back to SAM while Cruise keeps the throttle, and after the
-last orb it holds level. The button turns both off; a reset does too. PATH steering uses
+last waypoint it holds level. The button turns both off; a reset does too. PATH steering uses
 `bank = k_path_p * heading_error - k_path_d * heading_rate`, with defaults 0.5 and 0.25.
 
 Pilot-3 logs are flown on **Glass Box**; Foamfly's preset matches the published

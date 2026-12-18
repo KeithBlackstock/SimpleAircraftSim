@@ -72,8 +72,8 @@ CRASH_RESET_S = 2.0
 START = {"altitude": 10.0, "speed": 10.0, "heading_deg": 0.0}
 # Slalom waypoints (east, north) in m: alternate sides of the pine line in fly.html.
 # PATH captures them by horizontal distance and holds the altitude it was engaged at;
-# MISSION_ALT is only the height the orbs are drawn at.
-MISSION = [(10.0, 120.0), (50.0, 240.0), (10.0, 360.0)]
+# MISSION_ALT is only the height the waypoint cylinders are drawn at.
+MISSION = [(15.0, 180.0), (75.0, 360.0), (15.0, 540.0)]
 MISSION_ALT = 15.0
 SENSOR_DT = 0.1         # GPS and baro updates reach PATH and Cruise at 10 Hz, as on the plane
 BARO_LPF_HZ = 1.0       # firmware kAltitudeLpfHz
