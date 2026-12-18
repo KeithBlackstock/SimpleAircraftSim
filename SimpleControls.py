@@ -143,15 +143,26 @@ def stick_norm(c, stick_offset_us, reference_angle_deg):
     return -n if stick_offset_us < 0 else n
 
 
+def feedforward(stick, angle_deg, max_angle_deg, ff, full_unwind):
+    """FF in us for a normalized stick, real (SAM) or equivalent (PATH), tapered
+    to zero at max_angle_deg; full_unwind skips the taper when it opposes the angle."""
+    taper = float(np.clip(1.0 - abs(angle_deg) / max_angle_deg, 0.0, 1.0)) if max_angle_deg > 0 else 0.0
+    if full_unwind and stick * angle_deg < 0.0:
+        taper = 1.0
+    return ff * stick * STICK_FULL_US * taper
+
+
+def equivalent_stick(offset_deg, max_angle_deg, sign):
+    """The stick position that would request offset_deg from trim."""
+    return float(np.clip(sign * offset_deg / max_angle_deg, -1.0, 1.0)) if max_angle_deg > 0 else 0.0
+
+
 def _track(c, stick_offset_us, angle_deg, rate_dps, max_angle_deg, sign, kp, kd, ff,
            trim_deg, reference_angle_deg, full_unwind_ff=False):
     stick = stick_norm(c, stick_offset_us, reference_angle_deg)
     request_deg = sign * stick * max_angle_deg + trim_deg
-    taper = float(np.clip(1.0 - abs(angle_deg) / max_angle_deg, 0.0, 1.0)) if max_angle_deg > 0 else 0.0
-    if full_unwind_ff and stick_offset_us * angle_deg < 0.0:
-        taper = 1.0
     out = (-sign * (soft_p(kp, angle_deg - request_deg) + kd * rate_dps)
-           + ff * stick * STICK_FULL_US * taper)
+           + feedforward(stick, angle_deg, max_angle_deg, ff, full_unwind_ff))
     return float(np.clip(out, -c["max_output_us"], c["max_output_us"])), request_deg
 
 
@@ -228,13 +239,17 @@ class PathMode:
 
 
 def path_attitude(c, bank_deg, gamma_deg, roll_deg, pitch_deg, roll_rate_dps, pitch_rate_dps):
-    """SAM's angle loops driven by PATH (roll_angle / pitch_angle): no stick
-    feedforward, and level pitch trim raised by 1/cos(roll). Returns as sam()."""
+    """SAM's angle loops driven by PATH (roll_angle / pitch_angle), with
+    feedforward from the equivalent stick and level pitch trim raised by 1/cos(roll). Returns as sam()."""
     lim = c["max_output_us"]
     roll_t = float(np.clip(bank_deg, -c["max_roll_deg"], c["max_roll_deg"]))
     pitch_t = c["trim_pitch_deg"] / float(np.clip(np.cos(np.radians(roll_deg)), 0.5, 1.0)) + gamma_deg
     elev = -c["roll_sign"] * (soft_p(c["roll_kp"], roll_deg - roll_t) + c["roll_kd"] * roll_rate_dps)
+    elev += feedforward(equivalent_stick(roll_t, c["max_roll_deg"], c["roll_sign"]),
+                        roll_deg, c["max_roll_deg"], c["roll_ff"], ROLL_FF_UNWIND)
     rud = -c["pitch_sign"] * (soft_p(c["pitch_kp"], pitch_deg - pitch_t) + c["pitch_kd"] * pitch_rate_dps)
+    rud += feedforward(equivalent_stick(pitch_t - c["trim_pitch_deg"], c["max_pitch_deg"], c["pitch_sign"]),
+                       pitch_deg, c["max_pitch_deg"], c["pitch_ff"], False)
     return (float(np.clip(elev, -lim, lim)), float(np.clip(rud, -lim, lim)) - c["trim_pitch_us"],
             roll_t, pitch_t)
 
