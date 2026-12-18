@@ -21,7 +21,7 @@ replace them with measured/CAD values when available.
 Airframes: the inputs below describe Foamfly (the default). The Glass Box
 preset (PRESETS["glassbox"]) overrides them with that airframe's values.
 Select it with the SIM_AIRFRAME environment variable before anything imports
-this module (replay_flight.py --airframe does this for you).
+this module (fly.py --airframe does this for you).
 
 Usage:
     python SimpleCalculator.py                     # Foamfly table

@@ -16,6 +16,7 @@ import numpy as np
 import SimpleDatums as datums
 import SimpleModel as M
 import SimpleControls as C
+from SimpleActuators import pitch_deg_to_rud_us
 
 
 def load(path):
@@ -56,32 +57,67 @@ def dynamics(t, roll, elev):
 
 
 # ---- flight targets -------------------------------------------------------
-FLIGHTS = {  # file, flying window, flown roll gains
-    "F17": ("pilot3_blackbox_17.csv", None, 40.3, (2.0, 0.2)),
-    "F19": ("pilot3_blackbox_19.csv", None, 49.75, (2.0, 0.2)),
-    "F21": ("pilot3_blackbox_21.csv", None, 25.9, (2.0, 0.5)),
-    "F23": ("pilot3_blackbox_23.csv", None, None, (1.5, 0.15)),
+FLIGHTS = {  # original flight number: renumbered file, flying window, flown roll gains
+    "F17": ("pilot3_blackbox_1.csv", None, 40.3, (2.0, 0.2)),
+    "F19": ("pilot3_blackbox_2.csv", None, 49.75, (2.0, 0.2)),
+    "F21": ("pilot3_blackbox_3.csv", None, 25.9, (2.0, 0.5)),
+    "F23": ("pilot3_blackbox_4.csv", None, None, (1.5, 0.15)),
 }
 SLOPE_FLIGHT = 0.0316   # F23: (tan 15 - tan(-41)) / (64 - 28 us); bank from air-relative turn rate
 
 
 # ---- sim runs -------------------------------------------------------------
-REQUEST = C.StepSequence([(2.0, 30.0), (8.0, 0.0), (12.0, -30.0), (18.0, 0.0)])
+DT, LOG_EVERY = 0.01, 2       # 100 Hz physics, 50 Hz samples
+SPEED_SETPOINT, SPEED_KP = 12.0, 10.0
+ROLL_MAX_OUT_US = 250.0
+REQUEST = [(2.0, 30.0), (8.0, 0.0), (12.0, -30.0), (18.0, 0.0)]     # (from time, roll request deg)
 
 
-class Const:
-    def __init__(self, v): self.v = v
-    def update(self, t): return self.v
+def pitch_trim_us(speed, thrust):
+    """Constant rud_us that trims level flight at `speed`: the tail cancels Cm0,
+    the Cm_alpha moment at the level-flight alpha, and the thrust-line moment."""
+    q = 0.5 * datums.rho * speed ** 2
+    cl_level = datums.mass * datums.g / (q * datums.wing_area)
+    alpha = math.radians(datums.alpha_0_deg) + cl_level / datums.Cl_alpha
+    m_aero = q * datums.wing_area * datums.MAC * (datums.Cm0 + datums.Cm_alpha * alpha)
+    m_thrust = -thrust * math.cos(math.radians(datums.phi_T_deg)) * datums.h_T
+    q_tail = 0.5 * datums.rho * M.tail_speed([speed, 0.0, 0.0], thrust) ** 2
+    k = (q_tail * datums.tail_area * datums.tail_lift_slope * datums.tail_tau * datums.l_t
+         * math.cos(math.radians(datums.tail_cant_deg)))          # N*m per rad of pitch deflection
+    return pitch_deg_to_rud_us(math.degrees(-(m_aero + m_thrust) / k))
+
+
+def simulate(total_time, elev_law):
+    """Fly from 500 m at fixed pitch trim with a speed hold.
+    elev_law(t, roll_deg, roll_rate_dps) -> elev_us. Returns columns as arrays."""
+    ac = M.Aircraft(500.0, 10.0)
+    rud = pitch_trim_us(SPEED_SETPOINT, datums.k_drag * SPEED_SETPOINT ** 2)
+    speed, step, rows = 10.0, 0, []
+    while ac.t < total_time - DT / 2 and not ac.crashed:
+        roll, rate = math.degrees(ac.euler()[2]), math.degrees(ac.euler_rates()[0])
+        thrust = float(np.clip(SPEED_KP * (SPEED_SETPOINT - speed), 0.0, datums.thrust))
+        elev = elev_law(ac.t + DT, roll, rate)
+        v_n, v_e = ac.velocity[:2]
+        info = ac.step(DT, elev, rud, thrust / datums.thrust)
+        if info is None:
+            break
+        speed = info["speed"]
+        if step % LOG_EVERY == 0:
+            rows.append([round(ac.t, 4), roll, elev, math.degrees(math.atan2(v_e, v_n)) % 360.0, math.hypot(v_n, v_e)])
+        step += 1
+    return dict(zip(("elapsed_s", "roll_deg", "elev_us", "heading_deg", "ground_speed_mps"), np.array(rows, float).T))
 
 
 def sim_dynamics(kp, kd):
-    rows = M.simulate(2, 22.0, kp=kp, kd=kd, roll_schedule=REQUEST, start_altitude=500.0, verbose=False)
-    L = np.array(rows, float); col = {k: L[:, i] for i, k in enumerate(M.LOG_COLS)}
+    def roll_loop(t, roll_deg, rate_dps):
+        request = next((v for t0, v in reversed(REQUEST) if t >= t0), 0.0)
+        return float(np.clip(-(C.soft_p(kp, roll_deg - request) + kd * rate_dps), -ROLL_MAX_OUT_US, ROLL_MAX_OUT_US))
+    col = simulate(22.0, roll_loop)
     t, roll, elev = col["elapsed_s"], col["roll_deg"], col["elev_us"]
     m = t > 1.5
     out = dynamics(t[m], roll[m], elev[m])
     out["max_roll"] = np.abs(roll).max()
-    out["crashed"] = len(rows) < 22.0 * 50 - 2
+    out["crashed"] = len(t) < 22.0 * 50 - 2
     return out
 
 
@@ -89,8 +125,7 @@ def sim_slope():
     """Open-loop constant common command, +/-20 us; bank from turn rate."""
     tans = []
     for e in (+20.0, -20.0):
-        rows = M.simulate(1, 14.0, elev_schedule=Const(e), start_altitude=500.0, verbose=False)
-        L = np.array(rows, float); col = {k: L[:, i] for i, k in enumerate(M.LOG_COLS)}
+        col = simulate(14.0, lambda *_: e)
         t = col["elapsed_s"]; m = t > 9.0
         if m.sum() < 20 or np.abs(col["roll_deg"]).max() > 75:
             return float("nan")              # spiral diverged / crashed

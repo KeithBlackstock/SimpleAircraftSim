@@ -1,7 +1,7 @@
 """Fly SimpleModel live with a gamepad (PS4 DualShock or any standard pad).
 
 The physics runs here in real time (Aircraft.step, 100 Hz) under the Pilot-3
-firmware's Stability Assist Mode (SAM); a browser page renders the aircraft
+firmware's Stability Assist Mode (SAM) or its direct mode; a browser page renders the aircraft
 with Three.js and reads the gamepad through the Gamepad API, exchanging
 sticks and state with this process over a local websocket.
 
@@ -10,9 +10,10 @@ Controls (Mode 2, like the transmitter):
     Right stick Y     pitch request  (ch2; push = nose down)
     D-pad up/down     latching throttle (hold to adjust, release to keep setting)
     Options           reset (also automatic 2 s after a crash)
+    Circle            SAM / direct mode (also the HUD button)
     Triangle          fly mission on/off (PATH + Cruise; also the HUD button)
     Square            blackbox log start/stop (also the HUD button); saves logs/sim_blackbox_*.csv
-Keyboard fallback: arrows = sticks, W/S = throttle, [ / ] = trim, R = reset, M = mission, L = log.
+Keyboard fallback: arrows = sticks, W/S = throttle, [ / ] = trim, R = reset, X = SAM/direct, M = mission, L = log.
 
 Usage:
     python fly.py                                   # Glass Box physics and mesh
@@ -36,8 +37,6 @@ HERE = Path(__file__).resolve().parent
 MODEL_FRAMES = {
     # animation_aircraft.obj: cm, +x = left wing, -y = nose, +z = up.
     "animation": (0.01, [[0, -1, 0], [-1, 0, 0], [0, 0, -1]], [0.0, -2.8, 3.5]),
-    # FF_OBJ.obj (Onshape): same axes as animation, in metres.
-    "ff_onshape": (1.0, [[0, -1, 0], [-1, 0, 0], [0, 0, -1]], [0.0, -0.028, 0.035]),
     # glassbox_aircraft.obj (GB_OBJ, Onshape): metres, +x = nose, +y = left wing, +z = up.
     "gb_onshape": (1.0, [[1, 0, 0], [0, -1, 0], [0, 0, -1]], [0.078, 0.0, 0.035]),
 }
@@ -53,7 +52,7 @@ MEASURED_HINGES = {
     },
 }
 
-PHYS_DT = 0.01          # 100 Hz physics (SimpleModel.dt)
+PHYS_DT = 0.01          # 100 Hz physics
 LOG_HZ = 50.0           # blackbox rows per second (firmware logs at ~10 Hz)
 LOG_DIR = HERE / "logs"
 # Same leading columns as the firmware dashboard's blackbox CSV (Pilot_3
@@ -65,7 +64,7 @@ LOG_COLS = ["elapsed_s", "seq", "pitch_deg", "pitch_target_deg", "pitch_rate_dps
             "pitch_kp", "roll_kp", "pitch_kd", "roll_kd", "pitch_ff", "roll_ff", "max_pitch_deg", "max_roll_deg",
             "sim_t_s", "airspeed_mps", "alpha_deg", "beta_deg", "p_dps", "q_dps", "r_dps",
             "elev_us", "rud_us", "d1_deg", "d4_deg", "throttle", "stick_roll", "stick_pitch",
-            "cl_left", "cl_right", "crashed", "mission", "path_leg"]
+            "cl_left", "cl_right", "crashed", "mission", "path_leg", "mode"]
 CFG_COLS = LOG_COLS[16:24]
 SEND_HZ = 60.0
 CRASH_RESET_S = 2.0
@@ -159,6 +158,7 @@ class LiveSim:
         # three.js world (x east, y up, z south) from NED
         self.three_from_ned = np.array([[0, 1, 0], [0, 0, -1], [-1, 0, 0]], float)
         self.sticks = {"roll": 0.0, "pitch": 0.0, "throttle": 0.0}
+        self.sam = True                 # False = direct mode; like the CH6 switch, a reset leaves it alone
         self.log_rows = None            # list while recording
         self.log_t0 = 0.0
         self.log_n = 0
@@ -190,7 +190,20 @@ class LiveSim:
 
     def toggle_mission(self):
         self.mission = not self.mission
+        self.sam = True                 # PATH runs on top of SAM (CH6 high)
         self.path.disengage()
+
+    def toggle_sam(self):
+        """CH6 between mid (SAM) and low (direct). Leaving SAM ends the mission."""
+        self.sam = not self.sam
+        self.mission = False
+        self.path.disengage()
+
+    def trim(self, presses):
+        """Trim keys: SAM's pitch angle, or in direct mode the pitch subtrim (both modes fly with it)."""
+        key, step, lo, hi = (("trim_pitch_deg", 0.5, -15.0, 20.0) if self.sam
+                             else ("trim_pitch_us", 5.0, -200.0, 200.0))     # firmware kMaxTrimUs
+        self.sam_cfg[key] = max(lo, min(hi, self.sam_cfg[key] + step * presses))
 
     def mission_state(self):
         if not self.mission:
@@ -223,8 +236,10 @@ class LiveSim:
             self.throttle = C.cruise_throttle(C.CRUISE_DEFAULTS, self.ground_speed)
         if steer:
             elev, rud, roll_t, pitch_t = C.path_attitude(self.sam_cfg, *steer, *attitude)
-        else:                           # no mission, stick abort or TIP: plain SAM
+        elif self.sam:                  # no mission, stick abort or TIP: plain SAM
             elev, rud, roll_t, pitch_t = C.sam(self.sam_cfg, elev_stick, rud_stick, *attitude)
+        else:
+            elev, rud, roll_t, pitch_t = C.direct(self.sam_cfg, elev_stick, rud_stick)
         omega = ac.omega.copy()
         info = ac.step(PHYS_DT, elev, rud, self.throttle)
         if info is not None:
@@ -249,7 +264,7 @@ class LiveSim:
         v_n, v_e = ac.velocity[0], ac.velocity[1]
         s1, s4 = ac.ruddervators.pulses
         thr = self.throttle
-        r = lambda x, n=3: round(float(x), n)
+        r = lambda x, n=3: "" if x is None else round(float(x), n)      # no targets in direct mode: blank
         self.log_rows.append([
             r(time.monotonic() - self.log_t0), len(self.log_rows),
             r(math.degrees(theta)), r(pitch_t), r(math.degrees(theta_dot)),
@@ -263,7 +278,7 @@ class LiveSim:
             r(elev, 1), r(rud, 1), r(info["d1"]), r(info["d4"]), r(thr),
             r(self.sticks["roll"]), r(self.sticks["pitch"]),
             r(info["cl_left"]), r(info["cl_right"]), int(ac.crashed),
-            self.mission_state(), self.path.leg,
+            self.mission_state(), self.path.leg, "sam" if self.sam else "direct",
         ])
 
     def stop_log(self):
@@ -312,7 +327,7 @@ class LiveSim:
             "ye": round(self.Ruddervators.effective(L.get("d1", 0.0), L.get("d4", 0.0))[1], 2),
             "throttle": round(self.throttle, 3),
             "mission": self.mission_state(), "leg": self.path.leg,
-            "trim_deg": self.sam_cfg["trim_pitch_deg"],
+            "sam": self.sam, "trim_deg": self.sam_cfg["trim_pitch_deg"], "trim_us": self.sam_cfg["trim_pitch_us"],
             "crashed": ac.crashed,
             "logging": self.log_rows is not None,
             "log_rows": len(self.log_rows) if self.log_rows is not None else 0,
@@ -366,6 +381,8 @@ async def run(args):
                     sim.reset()
                 elif kind == "mission":
                     sim.toggle_mission()
+                elif kind == "mode":
+                    sim.toggle_sam()
                 elif kind == "log":
                     if sim.log_rows is None:
                         sim.start_log()
@@ -374,8 +391,7 @@ async def run(args):
                         await ws.send_json({"type": "log_saved", "name": saved[0] if saved else None,
                                             "rows": saved[1] if saved else 0})
                 elif kind == "trim":
-                    c = sim.sam_cfg
-                    c["trim_pitch_deg"] = max(-15.0, min(20.0, c["trim_pitch_deg"] + float(d.get("delta", 0.0))))
+                    sim.trim(float(d.get("presses", 0.0)))
         finally:
             clients.discard(ws)
         return ws

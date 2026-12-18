@@ -15,10 +15,10 @@
   .bar { height: 6px; background: rgba(255,255,255,0.15); border-radius: 3px; margin: 2px 0 6px; }
   .bar > div { height: 100%; background: #f2b134; border-radius: 3px; width: 0; }
   #pad { margin-top: 6px; font-size: 12px; color: #f2b134; }
-  #logbtn, #missionbtn { pointer-events: auto; margin-top: 8px; width: 100%; padding: 5px 0; cursor: pointer;
+  #logbtn, #missionbtn, #modebtn { pointer-events: auto; margin-top: 8px; width: 100%; padding: 5px 0; cursor: pointer;
             font: 600 12px Inter, system-ui, sans-serif; color: #f2f4f7; background: rgba(255,255,255,0.12);
             border: 1px solid rgba(255,255,255,0.35); border-radius: 5px; }
-  #logbtn.rec, #missionbtn.rec { background: rgba(255,255,255,0.85); color: #10131a; }
+  #logbtn.rec, #missionbtn.rec, #modebtn.rec { background: rgba(255,255,255,0.85); color: #10131a; }
   #lognote { font-size: 11px; color: #a3a8b0; margin-top: 3px; word-break: break-all; }
   #banner { position: fixed; top: 40%; width: 100%; text-align: center; font: 700 34px Inter, system-ui, sans-serif;
             color: #fff; text-shadow: 0 2px 8px rgba(0,0,0,0.5); display: none; pointer-events: none; }
@@ -34,7 +34,7 @@
 </head>
 <body>
 <div id="hud">
-  <div class="title" id="title">SimpleAircraftSim · SAM</div>
+  <div class="title" id="title">SimpleAircraftSim</div>
   <div class="row"><span class="k">airspeed</span><span id="spd">–</span></div>
   <div class="row"><span class="k">altitude</span><span id="alt">–</span></div>
   <div class="row"><span class="k">roll / target</span><span id="roll">–</span></div>
@@ -42,17 +42,18 @@
   <div class="row"><span class="k">heading</span><span id="hdg">–</span></div>
   <div class="row"><span class="k">α / β</span><span id="ab">–</span></div>
   <div class="row"><span class="k">S1 / S4</span><span id="servo">–</span></div>
-  <div class="row"><span class="k">SAM pitch trim</span><span id="trim">–</span></div>
+  <div class="row"><span class="k" id="trimlabel">SAM pitch trim</span><span id="trim">–</span></div>
   <div class="row"><span class="k">throttle</span><span id="thr">–</span></div>
   <div class="bar"><div id="thrbar"></div></div>
   <div id="pad">No gamepad: press any button on it (keyboard works meanwhile)</div>
+  <button id="modebtn" type="button">Mode: SAM</button>
   <button id="missionbtn" type="button">Fly mission</button>
   <button id="logbtn" type="button">● Start log</button>
   <div id="lognote">Blackbox CSV, firmware columns + sim truth, 50 Hz</div>
 </div>
 <div id="banner">CRASHED · resetting</div>
-<div id="help">Right stick: roll / pitch · D-pad ↑↓: throttle (hold to adjust) · △: mission · Options: reset · □: log
-  &nbsp;|&nbsp; Keys: arrows, W/S throttle, [ ] trim, R reset, M mission, L log, O orbit (drag), C chase</div>
+<div id="help">Right stick: roll / pitch · D-pad ↑↓: throttle (hold to adjust) · ○: SAM/direct · △: mission · Options: reset · □: log
+  &nbsp;|&nbsp; Keys: arrows, W/S throttle, [ ] trim, R reset, X SAM/direct, M mission, L log, O orbit (drag), C chase</div>
 
 <script type="module">
 import * as THREE from "three";
@@ -332,7 +333,7 @@ function connect() {
   ws.onmessage = (ev) => {
     const d = JSON.parse(ev.data);
     if (d.type === "hello") { surfaceInfo = d.surfaces || []; rigSurfaces(); if (d.orbs) buildMarkers(d.orbs); }
-    if (d.type === "hello") $("title").textContent = `SimpleAircraftSim · ${d.airframe} ${d.mass_g} g · SAM`;
+    if (d.type === "hello") $("title").textContent = `SimpleAircraftSim · ${d.airframe} ${d.mass_g} g`;
     else if (d.type === "log_saved") {
       if (d.name) {
         $("lognote").textContent = `Saved logs/${d.name} (${d.rows} rows)`;
@@ -355,6 +356,8 @@ connect();
 const poses = [];                                          // recent states, oldest first
 const send = (o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
 const toggleLog = () => send({ type: "log" });
+const toggleMode = () => send({ type: "mode" });
+$("modebtn").addEventListener("click", (e) => { toggleMode(); e.currentTarget.blur(); });
 const toggleMission = () => send({ type: "mission" });
 $("missionbtn").addEventListener("click", (e) => { toggleMission(); e.currentTarget.blur(); });
 $("logbtn").addEventListener("click", (e) => { toggleLog(); e.currentTarget.blur(); });
@@ -367,6 +370,7 @@ window.addEventListener("keydown", (e) => {
   keys.add(e.key);
   if (e.key === "r" || e.key === "R") send({ type: "reset" });
   if (e.key === "l" || e.key === "L") toggleLog();
+  if ((e.key === "x" || e.key === "X") && !e.repeat) toggleMode();
   if ((e.key === "m" || e.key === "M") && !e.repeat) toggleMission();
   if ((e.key === "o" || e.key === "O") && !e.repeat) {
     orbitMode = true;
@@ -378,8 +382,8 @@ window.addEventListener("keydown", (e) => {
     orbit.enabled = false;
     chaseSnap = true;
   }
-  if (e.key === "[") send({ type: "trim", delta: -0.5 });
-  if (e.key === "]") send({ type: "trim", delta: 0.5 });
+  if (e.key === "[") send({ type: "trim", presses: -1 });
+  if (e.key === "]") send({ type: "trim", presses: 1 });
   if (e.key.startsWith("Arrow")) e.preventDefault();
 });
 window.addEventListener("keyup", (e) => keys.delete(e.key));
@@ -397,6 +401,7 @@ function readInput(dtSec) {
     if (pressed(12)) latchedThrottle = Math.min(1, latchedThrottle + 0.6 * dtSec);
     if (pressed(13)) latchedThrottle = Math.max(0, latchedThrottle - 0.6 * dtSec);
     const edge = (i, fn) => { const b = pressed(i); if (b && !prevButtons[i]) fn(); prevButtons[i] = b; };
+    edge(1, toggleMode);
     edge(3, toggleMission);
     edge(9, () => send({ type: "reset" }));
     edge(2, toggleLog);
@@ -489,7 +494,10 @@ function frame(now) {
     $("hdg").textContent = `${state.heading.toFixed(0)}°`;
     $("ab").textContent = `${fmt(state.alpha, "°")} / ${fmt(state.beta, "°")}`;
     $("servo").textContent = `${state.s1} / ${state.s4} µs`;
-    $("trim").textContent = `${state.trim_deg.toFixed(1)}°`;
+    $("trimlabel").textContent = state.sam ? "SAM pitch trim" : "pitch subtrim";
+    $("trim").textContent = state.sam ? `${state.trim_deg.toFixed(1)}°` : `${state.trim_us.toFixed(0)} µs`;
+    $("modebtn").textContent = state.sam ? "Mode: SAM" : "Mode: Direct";
+    $("modebtn").classList.toggle("rec", !state.sam);
     $("thr").textContent = `${Math.round(state.throttle * 100)} %`;
     $("thrbar").style.width = `${state.throttle * 100}%`;
     $("banner").style.display = state.crashed ? "block" : "none";

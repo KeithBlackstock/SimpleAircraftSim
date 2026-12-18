@@ -30,11 +30,19 @@ import argparse, csv, html, json, math, os, re, sys
 import numpy as np
 
 
+def number(text):
+    """A CSV cell as a float; NaN when blank or text (targets in direct mode, the sim's mode columns)."""
+    try:
+        return float(text)
+    except ValueError:
+        return math.nan
+
+
 def load_csv(path):
     rows = list(csv.DictReader(open(path)))
     if not rows:
         sys.exit(f"{path}: no rows")
-    return {k: np.array([float(r[k]) for r in rows]) for k in rows[0]}
+    return {k: np.array([number(r[k]) for r in rows]) for k in rows[0]}
 
 
 def fit_rate(t, y, i, half):
@@ -59,7 +67,9 @@ def prepare(path, end=None, impact=None, label=None, note=None, launch_speed=2.5
     N = (lat - lat[L]) * 111320.0
     E = (lon - lon[L]) * 111320.0 * math.cos(math.radians(lat[L]))
     z = d["baro_altitude_m"]
-    z0 = np.median(z[t < t[0] + 2.0])                          # ground reference: first 2 s
+    # Ground reference: the first 2 s, on the ground. Sim logs already hold height above ground
+    # and often start in flight.
+    z0 = 0.0 if "sim_t_s" in d else np.median(z[t < t[0] + 2.0])
     zm = np.array([np.median(z[max(0, i - 2):i + 3]) for i in range(n)]) - z0
     hd = d["heading_deg"].copy()
     # Below 5 m/s the FC heading is the magnetometer, which jumps when it hands over
@@ -86,7 +96,7 @@ def prepare(path, end=None, impact=None, label=None, note=None, launch_speed=2.5
     if label is None:
         m = re.search(r"(\d+)(?!.*\d)", os.path.basename(path))
         label = f"Flight {m.group(1)}" if m else os.path.splitext(os.path.basename(path))[0]
-    r = lambda a, k=2: [round(float(x), k) for x in a]
+    r = lambda a, k=2: [round(float(x), k) if math.isfinite(x) else None for x in a]
     return dict(
         label=label, note=note or "",
         t=r(t), e=r(E), n=r(N), z=r(zm), v=r(V, 1), roll=r(d["roll_deg"], 1), pitch=r(d["pitch_deg"], 1),
@@ -217,7 +227,7 @@ __NOTES__<li>Baro drifts by a metre or two while the plane is carried by hand, s
 {
 const ALL=__DATA__;
 let F=Object.keys(ALL)[0], att='log', colorBy='speed', showPre=false, cam={eye:{x:1.4,y:-1.5,z:0.8}};
-const fmt=(x,d=1)=>Number(x).toFixed(d);
+const fmt=(x,d=1)=>x==null?'–':Number(x).toFixed(d);
 const dark=()=>{const a=document.documentElement.dataset.theme;return a?a==='dark':matchMedia('(prefers-color-scheme: dark)').matches};
 const unwrap=a=>{const o=[a[0]];for(let i=1;i<a.length;i++){let d=a[i]-a[i-1];d-=360*Math.round(d/360);o.push(o[i-1]+d)}return o};
 function herm(t,ys,tq){const n=t.length,out=[];let k=0;

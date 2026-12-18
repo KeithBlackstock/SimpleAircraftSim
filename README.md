@@ -1,8 +1,8 @@
 # SimpleAircraftSim
 
 Rigid-body simulation of a small Y-tail (canted ruddervator) aircraft. Fly it
-live with a gamepad under the Pilot-3 firmware's Stability Assist Mode (SAM),
-or run scripted batch tests that write Pilot-3-format blackbox CSVs.
+live with a gamepad under the Pilot-3 firmware's Stability Assist Mode (SAM)
+or its direct mode.
 
 ## Files
 
@@ -11,10 +11,11 @@ or run scripted batch tests that write Pilot-3-format blackbox CSVs.
 | `SimpleCalculator.py` | Geometry in, stability derivatives out. Single source for every derived aero value, the mass-property estimate and Cm0. Airframe presets: `foamfly` (default) and `glassbox`. |
 | `SimpleDatums.py` | Re-exports the calculator's values plus sim-only constants (stall, drag, servo chain). |
 | `SimpleActuators.py` | Firmware mix, servo model (50 Hz frame, slew limit, lag), tail control moments. |
-| `SimpleControls.py` | Speed controller, firmware SAM port (stick expo, soft-P, Euler-rate D, feedforward, pitch subtrim), test inputs. |
-| `SimpleModel.py` | 6-DOF sim: `Aircraft.step()` at 100 Hz, plus scripted modes 1-3. |
+| `SimpleControls.py` | Firmware SAM port (stick expo, soft-P, Euler-rate D, feedforward, pitch subtrim), direct mode, PATH and Cruise ports, disturbance impulses. |
+| `SimpleModel.py` | 6-DOF sim: `Aircraft.step()` at 100 Hz. |
 | `fly.py`, `fly.html` | Live flight: real-time physics server + Three.js page, gamepad via the browser's Gamepad API. The ruddervators animate about their hinge lines (STEP-measured for the Foamfly mesh, fitted from the mesh for Glass Box). The HUD's log button (L / Square) records a blackbox CSV to `logs/`: the firmware dashboard's columns plus sim-only truth, at 50 Hz. |
 | `fit_lateral.py` | Lateral-derivative fitting against logs. |
+| `flight_page_gif.bat` | Builds the flight page and GIF from a log: double-click to choose a CSV, or drop one on it. Saves both next to the log. |
 | `pilot3_flight_page.py`, `pilot3_flight_gif.py` | Interactive page and GIF renderers shared with real flight logs. |
 | `animation_aircraft.obj` | Foamfly mesh used by the GIF renderer. |
 | `glassbox_aircraft.obj` | Glass Box mesh (Onshape export), the live sim's default. |
@@ -28,7 +29,6 @@ python fly.py --airframe foamfly --model animation_aircraft.obj --model-frame an
 python SimpleCalculator.py                              # Foamfly derivative table
 SIM_AIRFRAME=glassbox python SimpleCalculator.py        # Glass Box
 SIM_ROLL_FF_UNWIND=0 python fly.py                     # previous symmetric roll-FF taper
-python SimpleModel.py --mode 2 --page                   # closed-loop roll steps
 ```
 
 Rollout FF is on by default: roll FF ignores the attitude taper when the stick opposes
@@ -43,16 +43,24 @@ Engage SAM on the ground before takeoff, then toggle it in or out as needed duri
 |---|---|
 | Right stick X / Y | Roll / pitch angle request (SAM; push = nose down) |
 | D-pad up / down | Latching throttle (hold to adjust, release to keep setting) |
+| Circle | SAM / direct mode (also the HUD button) |
 | Triangle | Fly mission on/off (also the HUD button) |
 | Options | Reset (also 2 s after a crash) |
 
-Keyboard fallback: arrows, W/S throttle, `[` `]` trim, R reset, M mission, L log,
+Keyboard fallback: arrows, W/S throttle, `[` `]` trim, R reset, X SAM/direct, M mission, L log,
 O orbit camera, C chase camera. In orbit view, drag to swing around the aircraft; the view
 follows the aircraft. Press a gamepad button on the page once so the browser exposes the pad.
 Starts 10 m up at 10 m/s, heading north. Needs `aiohttp`; the page loads Three.js from a CDN.
 
 The field has 20 trees and 10 rocks as route landmarks, at fixed positions listed in
 `TREES` and `ROCKS` in `fly.html`. They are visual only: the plane flies through them.
+
+**Direct mode** is the firmware's CH6-low path: the sticks get SAM's deadband and expo, then
+go straight to the mixer at up to +-500 us. There is no angle loop, so nothing levels the
+aircraft. Pitch subtrim (50 us, nose up) applies in both modes; the trim keys adjust it
+in direct mode and SAM's 6 degree trim angle in SAM. The sim starts in SAM, and a reset keeps
+the mode. Switching to direct ends a mission, and starting a mission returns to SAM. Logs
+leave the target columns blank in direct mode, as the firmware dashboard does.
 
 **Fly mission** engages PATH and Cruise from the plane's current state and flies the three
 translucent cylinders, a slalom set by `MISSION` in `fly.py`. Both are ports of the firmware
@@ -107,7 +115,7 @@ Within this model, SAM appears to behave as intended. The results suggest two ai
 2. **Yaw damping**: more fixed vertical area (e.g. a larger ventral fin) to
    raise Cn_r and settle the tail-wagging.
 
-Earlier notes: replaying flight 23 (since removed) with the old linear map,
+Earlier notes: replaying flight 4 (since removed) with the old linear map,
 the sim rolled about 3x slower than the real aircraft; the propwash model and
 the surface map close that gap. The propwash model is a calibrated stand-in
 rather than a first-principles one: wash on the fixed tail would also stiffen

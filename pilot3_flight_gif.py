@@ -30,12 +30,20 @@ from scipy.ndimage import gaussian_filter1d
 # ----------------------------------------------------------------------------
 # Log loading and clean-up
 # ----------------------------------------------------------------------------
+def number(text):
+    """A CSV cell as a float; NaN when blank or text (targets in direct mode, the sim's mode columns)."""
+    try:
+        return float(text)
+    except ValueError:
+        return math.nan
+
+
 def load_csv(path):
     import csv
     rows = list(csv.DictReader(open(path)))
     if not rows:
         sys.exit(f"{path}: no rows")
-    return {k: np.array([float(r[k]) for r in rows]) for k in rows[0]}
+    return {k: np.array([number(r[k]) for r in rows]) for k in rows[0]}
 
 
 def prepare(d, end_time=None, launch_speed=2.5):
@@ -55,7 +63,9 @@ def prepare(d, end_time=None, launch_speed=2.5):
     N = (lat - lat[L]) * 111320.0
     E = (lon - lon[L]) * 111320.0 * math.cos(math.radians(lat[L]))
     z = d["baro_altitude_m"]
-    z0 = np.median(z[t < t[0] + 2.0])               # ground reference: first 2 s
+    # Ground reference: the first 2 s, on the ground. Sim logs already hold height above ground
+    # and often start in flight.
+    z0 = 0.0 if "sim_t_s" in d else np.median(z[t < t[0] + 2.0])
     z = np.array([np.median(z[max(0, i - 2):i + 3]) for i in range(len(z))]) - z0
     hd = d["heading_deg"].copy()
     # Below 5 m/s the FC heading is the magnetometer, which jumps when it hands
@@ -90,7 +100,7 @@ def resample(p, dt=0.05):
         e=gaussian_filter1d(P(p["e"]), 1.5), n=gaussian_filter1d(P(p["n"]), 1.5),
         z=gaussian_filter1d(P(p["z"]), 2), v=P(p["v"]),
         roll=gaussian_filter1d(P(p["roll"]), 2), pitch=gaussian_filter1d(P(p["pitch"]), 2),
-        psi=gaussian_filter1d(P(hd), 2), rt=P(p["rt"]))
+        psi=gaussian_filter1d(P(hd), 2), rt=P(p["rt"]) if np.isfinite(p["rt"]).all() else p["rt"][np.searchsorted(t, tq, side="right") - 1])   # blank in direct mode
 
 
 # ----------------------------------------------------------------------------
@@ -184,6 +194,7 @@ def render(R, mesh, span, out, a):
     tmp = tempfile.mkdtemp(prefix="p3gif_")
     fig = plt.figure(figsize=(a.size[0] / 100, a.size[1] / 100), dpi=100)
     for fi, k in enumerate(frames):
+        target = f"{R['rt'][k]:+4.0f}°" if np.isfinite(R["rt"][k]) else "   –"
         fig.clf()
         ax = fig.add_axes([-0.04, 0.07, 1.04, 0.93], projection="3d", computed_zorder=False)
         ax.set_xlim(*ex); ax.set_ylim(*ny); ax.set_zlim(*zz)
@@ -212,7 +223,7 @@ def render(R, mesh, span, out, a):
             axis.label.set_color(mute); axis.set_tick_params(colors=mute, labelsize=8)
         ax.set_xlabel("East (m)"); ax.set_ylabel("North (m)"); ax.set_zlabel("Alt (m)")
         fig.text(0.04, 0.06, f"t {R['t'][k] - R['t'][0]:5.1f} s   speed {R['v'][k]:4.1f} m/s   "
-                 f"roll {R['roll'][k]:+5.0f}°  (target {R['rt'][k]:+4.0f}°)   pitch {R['pitch'][k]:+4.0f}°",
+                 f"roll {R['roll'][k]:+5.0f}°  (target {target})   pitch {R['pitch'][k]:+4.0f}°",
                  fontsize=10, color=ink, family="monospace")
         fig.savefig(os.path.join(tmp, f"f{fi:04d}.png"), facecolor="white")
         if fi % 20 == 0:
@@ -226,15 +237,18 @@ def encode(folder, n, fps, out):
     pat = os.path.join(folder, "f%04d.png")
     if shutil.which("ffmpeg"):
         pal = os.path.join(folder, "pal.png")
-        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-framerate", str(fps), "-i", pat,
-                        "-vf", "palettegen=max_colors=128:stats_mode=diff", pal], check=True)
-        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-framerate", str(fps), "-i", pat, "-i", pal,
-                        "-lavfi", "paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle",
-                        "-loop", "0", out], check=True)
-    else:
-        from PIL import Image
-        ims = [Image.open(pat % i).convert("RGB").quantize(colors=128) for i in range(n)]
-        ims[0].save(out, save_all=True, append_images=ims[1:], duration=int(1000 / fps), loop=0, optimize=True)
+        try:
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-framerate", str(fps), "-i", pat,
+                            "-vf", "palettegen=max_colors=128:stats_mode=diff", pal], check=True, capture_output=True)
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-framerate", str(fps), "-i", pat, "-i", pal,
+                            "-lavfi", "paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle",
+                            "-loop", "0", out], check=True, capture_output=True)
+            return
+        except (subprocess.CalledProcessError, OSError):
+            print("ffmpeg can't make the GIF (builds before 2015 lack palettegen); using Pillow", file=sys.stderr)
+    from PIL import Image
+    ims = [Image.open(pat % i).convert("RGB").quantize(colors=128) for i in range(n)]
+    ims[0].save(out, save_all=True, append_images=ims[1:], duration=int(1000 / fps), loop=0, optimize=True)
 
 
 # ----------------------------------------------------------------------------
