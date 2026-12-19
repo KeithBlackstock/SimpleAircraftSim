@@ -100,6 +100,7 @@ PRESETS = {
         "wing_area":        0.050,       # m^2                                  [user estimate]
         "b":                0.497,       # m, wingspan                          [mesh]
         "MAC":              0.050 / 0.497,  # m, mean chord S/b
+        "Cl_max":           1.20,        # with the 12 deg stall in SimpleDatums [est]
         # Planform trial values until measured (Foamfly's site values, taper ~1
         # and sweep ~1 deg, felt right in pitch; the CAD wing suggests ~3.1 deg
         # LE sweep and taper ~0.88).

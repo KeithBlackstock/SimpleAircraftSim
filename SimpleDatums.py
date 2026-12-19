@@ -1,5 +1,7 @@
 """Physical parameters for SimpleModel — Y-tail aircraft."""
 
+import os as _os
+
 # --- Physical constants ---
 rho = 1.225  # kg/m^3
 g   = 9.81   # m/s^2
@@ -29,11 +31,16 @@ tail_lift_slope = a_v     # rad^-1 per panel (same AR basis as a_v)
 # at alpha_post_stall_deg, held beyond. The falling slope is what lets one
 # stalled panel keep dropping (wing drop). Cl_post_stall = Cl_max with
 # stall_blend_deg = 10 restores the original flat-top curve (from LaunchLab).
-alpha_stall_deg      = 15.0
+alpha_stall_deg      = 12.0    # was 15: too much margin before stall entry; 10-12 is plausible at Re ~67k
 stall_blend_deg      = 4.0     # was 10: kept the curve bending from 5 deg
 Cl_post_stall        = 0.85    # assumed; typical thin-section post-stall plateau
 alpha_post_stall_deg = 25.0
-# Deep stall (panels model only): past alpha_stall each panel blends, by
+# Negative side (flow onto the top of the wing): a cambered wing makes less lift
+# upside down, so it has its own limits and stall angle.
+alpha_stall_neg_deg  = 15.0    # magnitude
+Cl_min               = -0.8    # estimate, not measured
+Cl_post_stall_neg    = -0.5    # assumed; same fraction of the peak as the positive side
+# Deep stall: past alpha_stall each panel blends, by
 # alpha_flatplate_deg, into a flat plate whose force acts across the panel,
 # CN = CN90 * sin(alpha) (lift CN cos a, drag CN sin a). That cross-panel force
 # is what damps roll once a wing is stalled; with lift alone it collapses at
@@ -43,21 +50,19 @@ alpha_post_stall_deg = 25.0
 # and 2.0 one wing-over; 1.8 chosen by feel in the live sim (also the value
 # that best matched the real logs' peak roll rates earlier). Lowered to 1.5
 # for a harsher stall: less lift and roll damping past it, same stall onset.
-CN90                 = 1.5
+# Lowered to 1.4 (2026-12-19, by feel) along with sharper 5 s gusts; 1.25 was
+# tried and set back. It shapes the stall once it happens, not its entry.
+CN90                 = 1.4
 alpha_flatplate_deg  = 30.0
 k_drag          = 0.005   # lumped drag coefficient
 
 # --- Wing model (sim-only) ---
-# "panels": left and right half-wings, each with its own local airflow
+# Left and right half-wings, each with its own local airflow
 # (forward speed + omega x r, so yaw rate speeds the outer wing and slows the
 # inner; roll rate and sideslip-through-dihedral change each panel's alpha),
-# run through the lift curve. Replaces the dihedral part of Cl_beta, Cl_p,
-# Cl_r and Cn_p, and follows the instantaneous CL, including stall.
-# "derivatives": the old linear lumped model (constants at alpha_trim).
-import os as _os                                                 # noqa: E402
-wing_model = _os.environ.get("SIM_WING_MODEL", "panels").strip().lower()
-if wing_model not in ("panels", "derivatives"):
-    raise ValueError(f"SIM_WING_MODEL={wing_model!r}: choose panels or derivatives")
+# run through the lift curve. Stands in for the dihedral part of Cl_beta,
+# Cl_p, Cl_r and Cn_p (SimpleCalculator still tabulates them), and follows the
+# instantaneous CL, including stall.
 # Each half-wing is split into panels_per_side equal-span panels (inner to
 # outer), so the outer panels can stall before the inner ones. Each panel
 # needs two spanwise stations for linear strip theory to come out exact for
@@ -112,6 +117,12 @@ _TAIL_CP = {   # (lateral offset of each panel's centroid, height above CG), m
     "glassbox": (0.043, 0.013), # mesh centroid y 0.0430, ~1.3 cm above the CG
 }
 tail_cp_lateral_m, tail_cp_height_m = _TAIL_CP[AIRFRAME]
+
+# --- Side force (sim-only) ---
+# Sideways push from sideslip (CY_beta) and from the ruddervators' yaw
+# deflection. Its roll and yaw moments are always on; this switches only the
+# translational force (0 = previous behaviour).
+side_force = _os.environ.get("SIM_SIDE_FORCE", "1").strip().lower() not in ("0", "false", "off")
 
 # --- Actuators (servo chain) ---
 servo_center_us     = 1500.0

@@ -31,6 +31,7 @@ python fly.py --airframe foamfly --model animation_aircraft.obj --model-frame an
 python SimpleCalculator.py                              # Foamfly derivative table
 SIM_AIRFRAME=glassbox python SimpleCalculator.py        # Glass Box
 SIM_ROLL_FF_UNWIND=0 python fly.py                     # previous symmetric roll-FF taper
+SIM_SIDE_FORCE=0 python fly.py                         # without the side-force push
 ```
 
 The Desktop `Pilot3_sim.bat` launcher prompts for PD or PA before starting the live sim.
@@ -41,6 +42,24 @@ calibration. Blackbox logs name the rate-gain columns `pitch_kd`/`roll_kd` for P
 Rollout FF is on by default: roll FF ignores the attitude taper when the stick opposes
 the measured bank. Same-side stick and centered-stick behavior are unchanged. Set
 `SIM_ROLL_FF_UNWIND=0` to compare against the previous symmetric taper.
+
+### Wind
+
+The HUD provides steady-wind, peak-gust and gust-period inputs, defaulting to 3.5 m/s,
+7 m/s and 5 s. Wind starts off; the HUD button or `G` toggles it without resetting the aircraft,
+and the settings survive resets. The wind blows from the north, a headwind
+at the start heading and on the northbound mission, at
+`wind_speed` plus a repeating gust. Each gust rises smoothly to `gust_speed` over the first third
+of its period and falls back over the other two thirds, so the rise is twice as steep as the
+fall (`GUST_RISE` in `SimpleModel.py`). Gusts only add to the steady
+wind: at the defaults it swings between 3.5 and 10.5 m/s and never reverses. Aerodynamics use air-relative velocity; GPS, PATH and Cruise keep ground
+velocity. Logs include the settings, enable state and instantaneous total wind.
+
+### Side force
+
+Sideslip (`CY_beta`) and ruddervator yaw deflection push the aircraft sideways, in still air and
+in wind. `CY_beta` is an estimate, not a measurement. The push is on by
+default; `SIM_SIDE_FORCE=0` removes it and leaves the roll and yaw moments as they were.
 
 ### Live controls (PS4 DualShock / standard gamepad, Mode 2)
 
@@ -55,7 +74,7 @@ Engage SAM on the ground before takeoff, then toggle it in or out as needed duri
 | Options | Reset (also 2 s after a crash) |
 
 Keyboard fallback: arrows, W/S throttle, `[` `]` trim, R reset, X SAM/direct, M mission, L log,
-O orbit camera, C chase camera. In orbit view, drag to swing around the aircraft; the view
+G wind on/off, O orbit camera, C chase camera. In orbit view, drag to swing around the aircraft; the view
 follows the aircraft. Press a gamepad button on the page once so the browser exposes the pad.
 Starts 10 m up at 10 m/s, heading north. Needs `aiohttp`; the page loads Three.js from a CDN.
 

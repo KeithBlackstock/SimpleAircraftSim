@@ -65,7 +65,8 @@ LOG_COLS = ["elapsed_s", "seq", "pitch_deg", "pitch_target_deg", "pitch_rate_dps
             "pitch_kp", "roll_kp", "pitch_kd", "roll_kd", "pitch_ff", "roll_ff", "max_pitch_deg", "max_roll_deg",
             "sim_t_s", "airspeed_mps", "alpha_deg", "beta_deg", "p_dps", "q_dps", "r_dps",
             "elev_us", "rud_us", "d1_deg", "d4_deg", "throttle", "stick_roll", "stick_pitch",
-            "cl_left", "cl_right", "crashed", "mission", "path_leg", "mode"]
+            "cl_left", "cl_right", "crashed", "mission", "path_leg", "mode",
+            "wind_enabled", "wind_speed_mps", "gust_speed_mps", "gust_period_s", "wind_total_mps"]
 SEND_HZ = 60.0
 CRASH_RESET_S = 2.0
 START = {"altitude": 10.0, "speed": 10.0, "heading_deg": 0.0}
@@ -163,6 +164,7 @@ class LiveSim:
         # three.js world (x east, y up, z south) from NED
         self.three_from_ned = np.array([[0, 1, 0], [0, 0, -1], [-1, 0, 0]], float)
         self.sticks = {"roll": 0.0, "pitch": 0.0, "throttle": 0.0}
+        self.wind_cfg = {"enabled": False, "wind_speed": 3.5, "gust_speed": 7.0, "gust_period": 5.0}
         self.sam = True                 # False = direct mode; like the CH6 switch, a reset leaves it alone
         self.log_rows = None            # list while recording
         self.log_t0 = 0.0
@@ -210,6 +212,19 @@ class LiveSim:
                              else ("trim_pitch_us", 5.0, -200.0, 200.0))     # firmware kMaxTrimUs
         self.sam_cfg[key] = max(lo, min(hi, self.sam_cfg[key] + step * presses))
 
+    def configure_wind(self, settings):
+        if "enabled" in settings:
+            self.wind_cfg["enabled"] = bool(settings["enabled"])
+        for key in ("wind_speed", "gust_speed", "gust_period"):
+            if key not in settings:
+                continue
+            try:
+                value = float(settings[key])
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(value):
+                self.wind_cfg[key] = max(0.0, value)
+
     def mission_state(self):
         if not self.mission:
             return "off"
@@ -220,7 +235,7 @@ class LiveSim:
         return "finished" if self.path.finished else "path"
 
     def step(self):
-        np, C = self.np, self.C
+        np, C, M = self.np, self.C, self.M
         ac = self.ac
         if ac.crashed:
             return
@@ -246,7 +261,8 @@ class LiveSim:
         else:
             elev, rud, roll_t, pitch_t = C.direct(self.sam_cfg, elev_stick, rud_stick)
         omega = ac.omega.copy()
-        info = ac.step(PHYS_DT, elev, rud, self.throttle)
+        wind = M.wind_ned(ac.t + PHYS_DT, self.wind_cfg)
+        info = ac.step(PHYS_DT, elev, rud, self.throttle, wind_ned=wind)
         if info is not None:
             self.last = dict(info, elev=elev, rud=rud, roll_t=roll_t, pitch_t=pitch_t)
             if self.log_rows is not None:
@@ -284,6 +300,8 @@ class LiveSim:
             r(self.sticks["roll"]), r(self.sticks["pitch"]),
             r(info["cl_left"]), r(info["cl_right"]), int(ac.crashed),
             self.mission_state(), self.path.leg, "sam" if self.sam else "direct",
+            int(self.wind_cfg["enabled"]), r(self.wind_cfg["wind_speed"]),
+            r(self.wind_cfg["gust_speed"]), r(self.wind_cfg["gust_period"]), r(info["wind_speed"]),
         ])
 
     def stop_log(self):
@@ -331,6 +349,10 @@ class LiveSim:
             "pe": round(self.Ruddervators.effective(L.get("d1", 0.0), L.get("d4", 0.0))[0], 2),
             "ye": round(self.Ruddervators.effective(L.get("d1", 0.0), L.get("d4", 0.0))[1], 2),
             "throttle": round(self.throttle, 3),
+            "wind_enabled": self.wind_cfg["enabled"],
+            "wind_speed": self.wind_cfg["wind_speed"], "gust_speed": self.wind_cfg["gust_speed"],
+            "gust_period": self.wind_cfg["gust_period"],
+            "wind_current": round(float(-self.M.wind_ned(ac.t, self.wind_cfg)[0]), 3),
             "mission": self.mission_state(), "leg": self.path.leg,
             "sam": self.sam, "trim_deg": self.sam_cfg["trim_pitch_deg"], "trim_us": self.sam_cfg["trim_pitch_us"],
             "crashed": ac.crashed,
@@ -389,6 +411,8 @@ async def run(args):
                     sim.toggle_mission()
                 elif kind == "mode":
                     sim.toggle_sam()
+                elif kind == "wind":
+                    sim.configure_wind(d)
                 elif kind == "log":
                     if sim.log_rows is None:
                         sim.start_log()

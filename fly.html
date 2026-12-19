@@ -15,10 +15,15 @@
   .bar { height: 6px; background: rgba(255,255,255,0.15); border-radius: 3px; margin: 2px 0 6px; }
   .bar > div { height: 100%; background: #f2b134; border-radius: 3px; width: 0; }
   #pad { margin-top: 6px; font-size: 12px; color: #f2b134; }
-  #logbtn, #missionbtn, #modebtn { pointer-events: auto; margin-top: 8px; width: 100%; padding: 5px 0; cursor: pointer;
+  #logbtn, #missionbtn, #modebtn, #windbtn { pointer-events: auto; margin-top: 8px; width: 100%; padding: 5px 0; cursor: pointer;
             font: 600 12px Inter, system-ui, sans-serif; color: #f2f4f7; background: rgba(255,255,255,0.12);
             border: 1px solid rgba(255,255,255,0.35); border-radius: 5px; }
-  #logbtn.rec, #missionbtn.rec, #modebtn.rec { background: rgba(255,255,255,0.85); color: #10131a; }
+  #logbtn.rec, #missionbtn.rec, #modebtn.rec, #windbtn.rec { background: rgba(255,255,255,0.85); color: #10131a; }
+  #windcfg { pointer-events: auto; margin-top: 8px; }
+  #windcfg .row { align-items: center; margin: 3px 0; }
+  #windcfg input { width: 62px; box-sizing: border-box; padding: 2px 4px; color: #f2f4f7;
+            background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.35); border-radius: 4px;
+            font: 12px ui-monospace, Consolas, monospace; }
   #lognote { font-size: 11px; color: #a3a8b0; margin-top: 3px; word-break: break-all; }
   #banner { position: fixed; top: 40%; width: 100%; text-align: center; font: 700 34px Inter, system-ui, sans-serif;
             color: #fff; text-shadow: 0 2px 8px rgba(0,0,0,0.5); display: none; pointer-events: none; }
@@ -45,6 +50,13 @@
   <div class="row"><span class="k" id="trimlabel">SAM pitch trim</span><span id="trim">–</span></div>
   <div class="row"><span class="k">throttle</span><span id="thr">–</span></div>
   <div class="bar"><div id="thrbar"></div></div>
+  <div id="windcfg">
+    <div class="row"><label class="k" for="wind_speed">steady wind (m/s)</label><input id="wind_speed" type="number" min="0" step="0.5" value="3.5"></div>
+    <div class="row"><label class="k" for="gust_speed">gust wind (m/s)</label><input id="gust_speed" type="number" min="0" step="0.5" value="7"></div>
+    <div class="row"><label class="k" for="gust_period">gust period (s)</label><input id="gust_period" type="number" min="0" step="0.5" value="5"></div>
+    <div class="row"><span class="k">wind from north</span><span id="windnow">off</span></div>
+    <button id="windbtn" type="button">Wind: off (G)</button>
+  </div>
   <div id="pad">No gamepad: press any button on it (keyboard works meanwhile)</div>
   <button id="modebtn" type="button">Mode: SAM</button>
   <button id="missionbtn" type="button">Fly mission</button>
@@ -53,7 +65,7 @@
 </div>
 <div id="banner">CRASHED · resetting</div>
 <div id="help">Right stick: roll / pitch · D-pad ↑↓: throttle (hold to adjust) · ○: SAM/direct · △: mission · Options: reset · □: log
-  &nbsp;|&nbsp; Keys: arrows, W/S throttle, [ ] trim, R reset, X SAM/direct, M mission, L log, O orbit (drag), C chase</div>
+  &nbsp;|&nbsp; Keys: arrows, W/S throttle, [ ] trim, R reset, X SAM/direct, M mission, L log, G wind, O orbit (drag), C chase</div>
 
 <script type="module">
 import * as THREE from "three";
@@ -361,17 +373,26 @@ $("modebtn").addEventListener("click", (e) => { toggleMode(); e.currentTarget.bl
 const toggleMission = () => send({ type: "mission" });
 $("missionbtn").addEventListener("click", (e) => { toggleMission(); e.currentTarget.blur(); });
 $("logbtn").addEventListener("click", (e) => { toggleLog(); e.currentTarget.blur(); });
+const WIND_FIELDS = ["wind_speed", "gust_speed", "gust_period"];
+const sendWindSettings = () => send({ type: "wind",
+  wind_speed: Number($("wind_speed").value), gust_speed: Number($("gust_speed").value),
+  gust_period: Number($("gust_period").value) });
+WIND_FIELDS.forEach((id) => $(id).addEventListener("change", sendWindSettings));
+const toggleWind = () => send({ type: "wind", enabled: !(state && state.wind_enabled) });
+$("windbtn").addEventListener("click", (e) => { toggleWind(); e.currentTarget.blur(); });
 
 // ---------- input ----------
 const keys = new Set();
 let latchedThrottle = 0;
 const prevButtons = {};
 window.addEventListener("keydown", (e) => {
+  if (e.target instanceof HTMLInputElement) return;
   keys.add(e.key);
   if (e.key === "r" || e.key === "R") send({ type: "reset" });
   if (e.key === "l" || e.key === "L") toggleLog();
   if ((e.key === "x" || e.key === "X") && !e.repeat) toggleMode();
   if ((e.key === "m" || e.key === "M") && !e.repeat) toggleMission();
+  if ((e.key === "g" || e.key === "G") && !e.repeat) toggleWind();
   if ((e.key === "o" || e.key === "O") && !e.repeat) {
     orbitMode = true;
     orbitSnap = true;
@@ -500,6 +521,10 @@ function frame(now) {
     $("modebtn").classList.toggle("rec", !state.sam);
     $("thr").textContent = `${Math.round(state.throttle * 100)} %`;
     $("thrbar").style.width = `${state.throttle * 100}%`;
+    WIND_FIELDS.forEach((id) => { if (document.activeElement !== $(id)) $(id).value = state[id]; });
+    $("windnow").textContent = state.wind_enabled ? `${state.wind_current.toFixed(1)} m/s` : "off";
+    $("windbtn").textContent = state.wind_enabled ? "Wind: on (G)" : "Wind: off (G)";
+    $("windbtn").classList.toggle("rec", state.wind_enabled);
     $("banner").style.display = state.crashed ? "block" : "none";
     shadeMarkers(state.mission, state.leg);
     const mb = $("missionbtn");

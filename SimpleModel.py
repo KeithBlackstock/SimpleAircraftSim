@@ -47,9 +47,14 @@ def quat_derivative_wxyz(q, omega_body):
 
 def lift_coefficient_alpha(alpha):
     alpha_0    = np.radians(datums.alpha_0_deg)
-    alpha_stall = np.radians(datums.alpha_stall_deg)
+    alpha_stall = np.radians(datums.alpha_stall_deg if alpha >= 0.0 else datums.alpha_stall_neg_deg)
     blend_width = np.radians(datums.stall_blend_deg)
     blend_start = alpha_stall - blend_width
+
+    if alpha >= 0.0:
+        cl_peak, cl_post = datums.Cl_max, datums.Cl_post_stall
+    else:
+        cl_peak, cl_post = datums.Cl_min, datums.Cl_post_stall_neg
 
     cl_linear = datums.Cl_alpha * (alpha - alpha_0)
     alpha_abs  = abs(alpha)
@@ -57,20 +62,19 @@ def lift_coefficient_alpha(alpha):
     if alpha_abs <= blend_start:
         return cl_linear
     elif alpha_abs >= alpha_stall:
-        # Post-stall: smoothstep fall from Cl_max to Cl_post_stall, then hold.
+        # Post-stall: smoothstep fall from the peak to the plateau, then hold.
         alpha_post = np.radians(datums.alpha_post_stall_deg)
         t = min(1.0, (alpha_abs - alpha_stall) / max(alpha_post - alpha_stall, 1e-9))
         weight = t * t * (3.0 - 2.0 * t)
-        return np.sign(alpha) * (datums.Cl_max + weight * (datums.Cl_post_stall - datums.Cl_max))
+        return cl_peak + weight * (cl_post - cl_peak)
     else:
         t      = (alpha_abs - blend_start) / blend_width
         weight = t * t * (3.0 - 2.0 * t)
-        cl_peak = np.sign(alpha) * datums.Cl_max
         return cl_linear + weight * (cl_peak - cl_linear)
 
 
 def wing_panels(v_body, omega):
-    """Panel wing (datums.wing_model == "panels"): each half-wing is split into
+    """Panel wing: each half-wing is split into
     datums.panels_per_side equal-span panels, inner to outer. Each panel sees
     its own airflow: the body velocity plus omega x r at its flow station y_v,
     so yaw rate speeds the outer wing and slows the inner one, and roll rate
@@ -86,7 +90,6 @@ def wing_panels(v_body, omega):
     gamma = math.radians(datums.Gamma_deg)
     sg, cg = math.sin(gamma), math.cos(gamma)
     x_hat = np.array([1.0, 0.0, 0.0])
-    a_stall = math.radians(datums.alpha_stall_deg)
     a_plate = math.radians(datums.alpha_flatplate_deg)
     force, moment, cls = np.zeros(3), np.zeros(3), []
     for s in (-1.0, 1.0):                                   # left, right
@@ -102,6 +105,7 @@ def wing_panels(v_body, omega):
             a = math.atan2(w, u)
             cl = lift_coefficient_alpha(a)
             lift_dir = (w * x_hat - u * n_hat) / math.sqrt(v2)  # perpendicular to the flow, "up"
+            a_stall = math.radians(datums.alpha_stall_deg if a >= 0.0 else datums.alpha_stall_neg_deg)
             t = min(1.0, max(0.0, (abs(a) - a_stall) / max(a_plate - a_stall, 1e-9)))
             if t > 0.0:                                     # deep stall: toward a flat plate
                 wgt = t * t * (3.0 - 2.0 * t)
@@ -146,6 +150,24 @@ M_PER_DEG_LAT = 111320.0
 M_PER_DEG_LON = M_PER_DEG_LAT * math.cos(math.radians(LAT0))
 
 
+GUST_RISE = 1.0 / 3.0     # share of each gust period spent rising: twice as steep as the fall
+
+
+def wind_ned(t, cfg):
+    """Air velocity (NED, m/s) of a wind from the north: steady speed plus a
+    gust that rises smoothly from 0 to gust_speed over the first GUST_RISE of
+    each gust_period and falls back over the rest, so it only ever adds to the
+    steady wind. A headwind when flying north."""
+    if not cfg["enabled"]:
+        return np.zeros(3)
+    gust = 0.0
+    if cfg["gust_period"] > 0.0:
+        phase = (t / cfg["gust_period"]) % 1.0
+        level = phase / GUST_RISE if phase < GUST_RISE else (1.0 - phase) / (1.0 - GUST_RISE)
+        gust = 0.5 * cfg["gust_speed"] * (1.0 - math.cos(math.pi * level))
+    return np.array([-(cfg["wind_speed"] + gust), 0.0, 0.0])
+
+
 class Aircraft:
     """Rigid-body state and one physics step (NED world: x north, y east,
     z down; body: x fwd, y right, z down). Controls are firmware mix units:
@@ -182,15 +204,16 @@ class Aircraft:
         theta_dot = q * math.cos(phi) - r * math.sin(phi)
         return phi_dot, theta_dot
 
-    def step(self, dt, elev_us, rud_us, throttle):
+    def step(self, dt, elev_us, rud_us, throttle, wind_ned=None):
         """Advance by dt. Returns the pre-step aero state for logging/HUD."""
         t = self.t + dt
+        wind = np.zeros(3) if wind_ned is None else np.asarray(wind_ned, dtype=float)
         attitude = self.attitude
         forward_vec = normalize(attitude.apply([1.0, 0.0, 0.0]))
         right_vec   = normalize(attitude.apply([0.0, 1.0, 0.0]))
-        down_vec    = normalize(attitude.apply([0.0, 0.0, 1.0]))
 
-        v_rel_body = attitude.apply(self.velocity, inverse=True)
+        v_air_ned = self.velocity - wind
+        v_rel_body = attitude.apply(v_air_ned, inverse=True)
         speed = float(np.linalg.norm(v_rel_body))
         if speed < 1e-6:
             self.crashed = True
@@ -202,39 +225,25 @@ class Aircraft:
         throttle = float(np.clip(throttle, 0.0, 1.0))
         thrust = datums.thrust * throttle
         thrust_accel = (thrust / mass) * forward_vec
-        drag_vec = -normalize(self.velocity) * (datums.k_drag * speed ** 2) / mass
+        drag_vec = -normalize(v_air_ned) * (datums.k_drag * speed ** 2) / mass
         omega = self.omega
         q_dyn = 0.5 * rho * speed ** 2
         b2V, c2V = b / (2.0 * speed), MAC / (2.0 * speed)
-        if datums.wing_model == "panels":
-            F_wing, M_wing, cl_panels = wing_panels(v_rel_body, omega)
-            lift_vec = attitude.apply(F_wing) / mass
-            cl = 0.5 * (cl_panels[0] + cl_panels[1])
-        else:
-            cl = lift_coefficient_alpha(alpha)
-            lift_dir = normalize(np.cross(right_vec, normalize(self.velocity)))
-            if np.linalg.norm(lift_dir) < 1e-6:
-                lift_dir = -down_vec
-            lift_vec = lift_dir * (0.5 * rho * speed ** 2 * wing_area * cl / mass)
-            cl_panels = (cl, cl)
+        F_wing, M_wing, cl_panels = wing_panels(v_rel_body, omega)
+        lift_vec = attitude.apply(F_wing) / mass
         net_accel = thrust_accel + drag_vec + lift_vec + np.array([0.0, 0.0, datums.g])
 
         # --- Aerodynamic moments ---
         # Roll due to sideslip from the side force acting Z_CP above the CG
-        # (CY_beta * Z_CP / b). The side force itself is not applied as a
-        # translational force (not modeled yet).
+        # (CY_beta * Z_CP / b). The force's sideways push is applied below,
+        # after the controls.
         Cl_beta_side = datums.CY_beta * datums.Z_CP / b
         M_roll  = q_dyn * wing_area * b * Cl_beta_side * beta
         M_yaw   = q_dyn * wing_area * b * (datums.Cn_beta * beta + datums.Cn_r * b2V * omega[2])
-        if datums.wing_model == "panels":
-            # Wing dihedral, roll damping, roll due to yaw rate and adverse
-            # yaw from roll rate all come from the two panels.
-            M_roll += M_wing[0]
-            M_yaw  += M_wing[2]
-        else:
-            M_roll += q_dyn * wing_area * b * (datums.Cl_beta * beta + datums.Cl_p * b2V * omega[0]
-                                               + datums.Cl_r * b2V * omega[2])
-            M_yaw  += q_dyn * wing_area * b * datums.Cn_p * b2V * omega[0]
+        # Wing dihedral, roll damping, roll due to yaw rate and adverse yaw from
+        # roll rate all come from the wing panels.
+        M_roll += M_wing[0]
+        M_yaw  += M_wing[2]
         M_pitch = q_dyn * wing_area * MAC * (datums.Cm0 + datums.Cm_alpha * alpha
                                              + datums.Cm_q * c2V * omega[1])
         # Thrust line h_T above the CG (axial component): nose-down moment.
@@ -251,8 +260,17 @@ class Aircraft:
         M_pitch += c_pitch
         M_yaw += c_yaw
 
+        # --- Side force (translation only: its moments are already above) ---
+        # CY_beta is the body-axis total, so the sideways part of drag_vec is
+        # taken out of it. sin(beta) keeps the force bounded at large sideslip.
+        # The ruddervators push the tail opposite to the yaw they make.
+        if datums.side_force:
+            CY_drag = -datums.k_drag / (0.5 * rho * wing_area)
+            F_side = q_dyn * wing_area * (datums.CY_beta - CY_drag) * math.sin(beta) - c_yaw / datums.l_t
+            net_accel = net_accel + (F_side / mass) * right_vec
+
         info = {"alpha": alpha, "beta": beta, "speed": speed, "d1": d1, "d4": d4,
-                "cl_left": cl_panels[0], "cl_right": cl_panels[1],
+                "cl_left": cl_panels[0], "cl_right": cl_panels[1], "wind_speed": float(-wind[0]),
                 "thrust": thrust, "throttle": throttle, "tail_speed": v_tail}
 
         Ixx, Iyy, Izz = datums.Ixx, datums.Iyy, datums.Izz
