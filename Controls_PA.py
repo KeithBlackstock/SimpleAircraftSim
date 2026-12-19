@@ -29,9 +29,8 @@ pitch_impulse = TorqueImpulse(torque=0.0, start=1.5, duration=0.2)
 yaw_impulse   = TorqueImpulse(torque=0.0, start=2.0, duration=0.25)
 
 
-def soft_p(kp: float, err_deg: float) -> float:
-    mag = abs(err_deg)
-    return kp * err_deg * mag / (mag + SOFT_CENTER_DEG)
+def attenuated_p(kp: float, err_deg: float, ka: float, rate_dps: float) -> float:
+    return kp * err_deg / (1.0 + ka * abs(rate_dps))
 
 
 # ---------------------------------------------------------------------------
@@ -40,16 +39,17 @@ def soft_p(kp: float, err_deg: float) -> float:
 # common slot (ch1, + = roll right), `rud` the differential slot (ch2,
 # + = push = nose down; a pull drives it negative).
 # ---------------------------------------------------------------------------
+CONTROL_SCHEME = "PA"
 STICK_FULL_US = 500.0
 
 # Preserve full roll FF when the stick opposes the bank, as in the firmware.
 # Set SIM_ROLL_FF_UNWIND=0 to compare against the previous symmetric taper.
 ROLL_FF_UNWIND = os.environ.get("SIM_ROLL_FF_UNWIND", "1").strip().lower() not in ("0", "false", "off")
 
-# Firmware kDefaults (Pilot_3 HEAD 459628f), same field names.
+# PA gains from Pilot_3A attitude_level.hpp; trim and other fields match Controls_PD.
 LEVELER_DEFAULTS = {
     "pitch_kp": 3.0, "roll_kp": 1.5,        # us per deg
-    "pitch_kd": 0.2, "roll_kd": 0.15,       # us per deg/s of Euler rate
+    "pitch_ka": 0.01, "roll_ka": 0.01,      # inverse Euler-rate units
     "pitch_ff": 0.3, "roll_ff": 0.2,        # normalized-stick fraction at level
     "pitch_sign": -1.0, "roll_sign": 1.0,
     "max_pitch_deg": 20.0, "max_roll_deg": 35.0,
@@ -84,11 +84,11 @@ def equivalent_stick(offset_deg, max_angle_deg, sign):
     return float(np.clip(sign * offset_deg / max_angle_deg, -1.0, 1.0)) if max_angle_deg > 0 else 0.0
 
 
-def _track(c, stick_offset_us, angle_deg, rate_dps, max_angle_deg, sign, kp, kd, ff,
+def _track(c, stick_offset_us, angle_deg, rate_dps, max_angle_deg, sign, kp, ka, ff,
            trim_deg, reference_angle_deg, full_unwind_ff=False):
     stick = stick_norm(c, stick_offset_us, reference_angle_deg)
     request_deg = sign * stick * max_angle_deg + trim_deg
-    out = (-sign * (soft_p(kp, angle_deg - request_deg) + kd * rate_dps)
+    out = (-sign * attenuated_p(kp, angle_deg - request_deg, ka, rate_dps)
            + feedforward(stick, angle_deg, max_angle_deg, ff, full_unwind_ff))
     return float(np.clip(out, -c["max_output_us"], c["max_output_us"])), request_deg
 
@@ -99,10 +99,10 @@ def sam(c, elev_stick_us, rud_stick_us, roll_deg, pitch_deg, roll_rate_dps, pitc
     pitch subtrim is applied, as in main.cpp. ROLL_FF_UNWIND selects the
     opposite-stick roll-FF behavior. Returns elev_us, rud_us and both targets."""
     rud, pitch_t = _track(c, rud_stick_us, pitch_deg, pitch_rate_dps, c["max_pitch_deg"],
-                          c["pitch_sign"], c["pitch_kp"], c["pitch_kd"], c["pitch_ff"],
+                          c["pitch_sign"], c["pitch_kp"], c["pitch_ka"], c["pitch_ff"],
                           c["trim_pitch_deg"], LEVELER_DEFAULTS["max_pitch_deg"])
     elev, roll_t = _track(c, elev_stick_us, roll_deg, roll_rate_dps, c["max_roll_deg"],
-                          c["roll_sign"], c["roll_kp"], c["roll_kd"], c["roll_ff"],
+                          c["roll_sign"], c["roll_kp"], c["roll_ka"], c["roll_ff"],
                           0.0, LEVELER_DEFAULTS["max_roll_deg"], full_unwind_ff=ROLL_FF_UNWIND)
     return elev, rud - c["trim_pitch_us"], roll_t, pitch_t
 
@@ -181,10 +181,10 @@ def path_attitude(c, bank_deg, gamma_deg, roll_deg, pitch_deg, roll_rate_dps, pi
     lim = c["max_output_us"]
     roll_t = float(np.clip(bank_deg, -c["max_roll_deg"], c["max_roll_deg"]))
     pitch_t = c["trim_pitch_deg"] / float(np.clip(np.cos(np.radians(roll_deg)), 0.5, 1.0)) + gamma_deg
-    elev = -c["roll_sign"] * (soft_p(c["roll_kp"], roll_deg - roll_t) + c["roll_kd"] * roll_rate_dps)
+    elev = -c["roll_sign"] * attenuated_p(c["roll_kp"], roll_deg - roll_t, c["roll_ka"], roll_rate_dps)
     elev += feedforward(equivalent_stick(roll_t, c["max_roll_deg"], c["roll_sign"]),
                         roll_deg, c["max_roll_deg"], c["roll_ff"], ROLL_FF_UNWIND)
-    rud = -c["pitch_sign"] * (soft_p(c["pitch_kp"], pitch_deg - pitch_t) + c["pitch_kd"] * pitch_rate_dps)
+    rud = -c["pitch_sign"] * attenuated_p(c["pitch_kp"], pitch_deg - pitch_t, c["pitch_ka"], pitch_rate_dps)
     rud += feedforward(equivalent_stick(pitch_t - c["trim_pitch_deg"], c["max_pitch_deg"], c["pitch_sign"]),
                        pitch_deg, c["max_pitch_deg"], c["pitch_ff"], False)
     return (float(np.clip(elev, -lim, lim)), float(np.clip(rud, -lim, lim)) - c["trim_pitch_us"],

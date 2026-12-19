@@ -11,7 +11,8 @@ or its direct mode.
 | `SimpleCalculator.py` | Geometry in, stability derivatives out. Single source for every derived aero value, the mass-property estimate and Cm0. Airframe presets: `foamfly` (default) and `glassbox`. |
 | `SimpleDatums.py` | Re-exports the calculator's values plus sim-only constants (stall, drag, servo chain). |
 | `SimpleActuators.py` | Firmware mix, servo model (50 Hz frame, slew limit, lag), tail control moments. |
-| `SimpleControls.py` | Firmware SAM port (stick expo, soft-P, Euler-rate D, feedforward, pitch subtrim), direct mode, PATH and Cruise ports, disturbance impulses. |
+| `Controls_PD.py` | Main-branch firmware SAM port (soft-P plus Euler-rate D), direct mode, PATH and Cruise ports, disturbance impulses. |
+| `Controls_PA.py` | PA variant with linear P attenuated by Euler-rate magnitude. Stick shaping, feedforward, trim, PATH, Cruise and actuator calibration match PD. |
 | `SimpleModel.py` | 6-DOF sim: `Aircraft.step()` at 100 Hz. |
 | `fly.py`, `fly.html` | Live flight: real-time physics server + Three.js page, gamepad via the browser's Gamepad API. The ruddervators animate about their hinge lines (STEP-measured for the Foamfly mesh, fitted from the mesh for Glass Box). The HUD's log button (L / Square) records a blackbox CSV to `logs/`: the firmware dashboard's columns plus sim-only truth, at 50 Hz. |
 | `fit_lateral.py` | Lateral-derivative fitting against logs. |
@@ -24,12 +25,18 @@ or its direct mode.
 ## Usage
 
 ```
-python fly.py                                           # fly Glass Box live (opens the browser)
+python fly.py --controls PD                             # Glass Box with soft-P + rate-D SAM
+python fly.py --controls PA                             # Glass Box with rate-attenuated linear-P SAM
 python fly.py --airframe foamfly --model animation_aircraft.obj --model-frame animation
 python SimpleCalculator.py                              # Foamfly derivative table
 SIM_AIRFRAME=glassbox python SimpleCalculator.py        # Glass Box
 SIM_ROLL_FF_UNWIND=0 python fly.py                     # previous symmetric roll-FF taper
 ```
+
+The Desktop `Pilot3_sim.bat` launcher prompts for PD or PA before starting the live sim.
+Both use the same pitch subtrim, feedforward, direct mode, PATH/Cruise logic and control-surface
+calibration. Blackbox logs name the rate-gain columns `pitch_kd`/`roll_kd` for PD and
+`pitch_ka`/`roll_ka` for PA.
 
 Rollout FF is on by default: roll FF ignores the attitude taper when the stick opposes
 the measured bank. Same-side stick and centered-stick behavior are unchanged. Set

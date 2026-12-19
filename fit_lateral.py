@@ -15,7 +15,7 @@ import numpy as np
 
 import SimpleDatums as datums
 import SimpleModel as M
-import SimpleControls as C
+import Controls_PD as C
 from SimpleActuators import pitch_deg_to_rud_us
 
 

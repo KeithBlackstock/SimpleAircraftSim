@@ -22,6 +22,7 @@ Usage:
 
 import argparse
 import asyncio
+import importlib
 import json
 import math
 import os
@@ -65,7 +66,6 @@ LOG_COLS = ["elapsed_s", "seq", "pitch_deg", "pitch_target_deg", "pitch_rate_dps
             "sim_t_s", "airspeed_mps", "alpha_deg", "beta_deg", "p_dps", "q_dps", "r_dps",
             "elev_us", "rud_us", "d1_deg", "d4_deg", "throttle", "stick_roll", "stick_pitch",
             "cl_left", "cl_right", "crashed", "mission", "path_leg", "mode"]
-CFG_COLS = LOG_COLS[16:24]
 SEND_HZ = 60.0
 CRASH_RESET_S = 2.0
 START = {"altitude": 10.0, "speed": 10.0, "heading_deg": 0.0}
@@ -137,6 +137,9 @@ def prepare_mesh(path, body_from_mesh, np, measured=None):
 def parse_args():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--airframe", default="glassbox", help="SimpleCalculator preset (default glassbox)")
+    ap.add_argument("--controls", type=str.upper, choices=("PD", "PA"),
+                    default=os.environ.get("SIM_CONTROL_SCHEME", "PD").upper(),
+                    help="attitude control scheme (default PD, or SIM_CONTROL_SCHEME)")
     ap.add_argument("--model", default=str(HERE / "glassbox_aircraft.obj"), help="OBJ mesh to render")
     ap.add_argument("--model-frame", choices=sorted(MODEL_FRAMES), default="gb_onshape",
                     help="axes/units of the mesh (default gb_onshape)")
@@ -151,6 +154,8 @@ class LiveSim:
         from SimpleActuators import Ruddervators
         self.Ruddervators = Ruddervators
         self.sam_cfg = dict(C.LEVELER_DEFAULTS)
+        self.log_cols = [col.replace("_kd", "_ka") for col in LOG_COLS] if C.CONTROL_SCHEME == "PA" else LOG_COLS
+        self.cfg_cols = self.log_cols[16:24]
         scale, body_from_mesh, cg = model_frame
         self.mesh_scale = scale
         self.body_from_mesh = np.array(body_from_mesh, float)
@@ -272,7 +277,7 @@ class LiveSim:
             r(math.degrees(yaw) % 360.0), r(math.hypot(v_n, v_e)), r(-down),
             round(s1), round(s4), round(1000.0 + 1000.0 * thr),
             f"{M.LAT0 + north / M.M_PER_DEG_LAT:.7f}", f"{M.LON0 + east / M.M_PER_DEG_LON:.7f}",
-            *[self.sam_cfg[k] for k in CFG_COLS],
+            *[self.sam_cfg[k] for k in self.cfg_cols],
             r(ac.t), r(info["speed"]), r(math.degrees(info["alpha"])), r(math.degrees(info["beta"])),
             *[r(math.degrees(w)) for w in omega],
             r(elev, 1), r(rud, 1), r(info["d1"]), r(info["d4"]), r(thr),
@@ -288,7 +293,7 @@ class LiveSim:
             return None
         LOG_DIR.mkdir(exist_ok=True)
         name = time.strftime("sim_blackbox_%Y%m%d_%H%M%S.csv")
-        lines = [",".join(LOG_COLS)] + [",".join(str(v) for v in row) for row in rows]
+        lines = [",".join(self.log_cols)] + [",".join(str(v) for v in row) for row in rows]
         with open(LOG_DIR / name, "w", encoding="utf-8", newline="") as f:   # CRLF, as the firmware's
             f.write("\r\n".join(lines) + "\r\n")
         return name, len(rows)
@@ -336,11 +341,12 @@ class LiveSim:
 
 async def run(args):
     os.environ["SIM_AIRFRAME"] = args.airframe
+    os.environ["SIM_CONTROL_SCHEME"] = args.controls
     sys.path.insert(0, str(HERE))
     import numpy as np
     from aiohttp import web, WSMsgType
     import SimpleModel as M
-    import SimpleControls as C
+    C = importlib.import_module(f"Controls_{args.controls}")
     import SimpleCalculator as calc
 
     model_path = Path(args.model)
@@ -362,7 +368,7 @@ async def run(args):
         ws = web.WebSocketResponse(heartbeat=10)
         await ws.prepare(request)
         clients.add(ws)
-        await ws.send_json({"type": "hello", "airframe": calc.AIRFRAME,
+        await ws.send_json({"type": "hello", "airframe": calc.AIRFRAME, "controls": C.CONTROL_SCHEME,
                             "mass_g": round(calc.mass * 1000), "model": model_path.name,
                             "surfaces": surfaces,
                             "orbs": {"en": MISSION, "alt": MISSION_ALT,
@@ -434,7 +440,8 @@ async def run(args):
     site = web.TCPSite(runner, "127.0.0.1", args.port)
     await site.start()
     url = f"http://127.0.0.1:{args.port}/"
-    print(f"SimpleAircraftSim live: {calc.AIRFRAME}, {calc.mass * 1000:.0f} g, mesh {model_path.name}")
+    print(f"SimpleAircraftSim live: {calc.AIRFRAME}, {calc.mass * 1000:.0f} g, "
+          f"{C.CONTROL_SCHEME} controls, mesh {model_path.name}")
     print(f"open {url}  (press any gamepad button on the page to connect it; Ctrl+C quits)")
     if not args.no_browser:
         webbrowser.open(url)

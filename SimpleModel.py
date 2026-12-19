@@ -3,14 +3,23 @@
 The physics lives in Aircraft.step(), driven by the live sim (fly.py).
 """
 
+import importlib
 import math
+import os
 
 import numpy as np
 from scipy.spatial.transform import Rotation as R
 
 import SimpleDatums as datums
-from SimpleControls import roll_impulse, pitch_impulse, yaw_impulse
 from SimpleActuators import Ruddervators
+
+_control_scheme = os.environ.get("SIM_CONTROL_SCHEME", "PD").strip().upper()
+if _control_scheme not in ("PD", "PA"):
+    raise ValueError(f"SIM_CONTROL_SCHEME={_control_scheme!r}: choose PD or PA")
+_controls = importlib.import_module(f"Controls_{_control_scheme}")
+roll_impulse = _controls.roll_impulse
+pitch_impulse = _controls.pitch_impulse
+yaw_impulse = _controls.yaw_impulse
 
 
 def normalize(v):
@@ -166,7 +175,7 @@ class Aircraft:
         return self.attitude.as_euler("ZYX")
 
     def euler_rates(self):
-        """(roll, pitch) Euler angle rates in rad/s, as the firmware's D terms use."""
+        """(roll, pitch) Euler angle rates in rad/s, as the attitude laws use."""
         _, theta, phi = self.euler()
         p, q, r = self.omega
         phi_dot = p + math.tan(theta) * (q * math.sin(phi) + r * math.cos(phi))
