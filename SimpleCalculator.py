@@ -6,10 +6,10 @@ file is the single source for every derived aero number the sim uses.
 
 Changes from the LaunchLab version:
   * SI inputs (m, m^2), matching SimpleDatums.
-  * Wing and most other inputs are the original LaunchLab ones (the published
-    table). Tail inputs marked [mesh] were updated 2026-12-16 from measurements
-    of animation_aircraft.obj (CAD export); the published value is noted
-    beside each. The sim's actuator model (SimpleActuators) uses this same tail.
+  * Foamfly's inputs match the site's table. Its tail comes from the CAD
+    (measured from animation_aircraft.obj), and the site was updated to it
+    on 2026-12-20; its earlier estimates are noted as [mesh; was ...]. The
+    sim's actuator model (SimpleActuators) uses this same tail.
   * The design has changed several times since these were published; treat
     every input as provisional until re-measured from the current CAD (STEP).
   * Flap effectiveness tau (thin-airfoil theory) lives here, next to the tail
@@ -56,12 +56,12 @@ CG_from_root_le = None    # m, CG behind the root leading edge; if set, replaces
                           # CG_frac (the MAC sits y_mac*tan(sweep) behind the root)
 
 # Tail (two canted ruddervator panels + single ventral fin)
-l_t              = 0.180      # m, tail moment arm                        [mesh; published 0.205]
-tail_panel_area  = 0.0050     # m^2, one panel (fixed + movable)         [mesh; published 0.00472 = 8 -> 3 cm trapezoid]
+l_t              = 0.180      # m, tail moment arm                        [mesh; was 0.205]
+tail_panel_area  = 0.0050     # m^2, one panel (fixed + movable)         [mesh; was 0.00473]
 tail_span        = 0.0859     # m, one panel's length/span                [fit: a_v = 3.83]
 tail_cant_deg    = 42.5       # panel cant from horizontal (deg)          [fit: k_yaw/k_pitch]
-movable_fraction = 0.40       # actuated fraction of total panel area     [mesh; published 0.298]
-ventral_area     = 10.0e-4    # m^2, ventral fin                          [mesh; published 13.3e-4]
+movable_fraction = 0.40       # actuated fraction of total panel area     [mesh; was 0.298]
+ventral_area     = 10.0e-4    # m^2, ventral fin                          [mesh; was 13.3e-4]
 nu               = 0.80       # tail efficiency (neutral point and Cm_q)
 
 # Propulsion / pitch trim
@@ -229,15 +229,18 @@ Cm0_decalage  = nu * V_H * a_t * math.radians(decalage_deg)
 Cm0           = Cm_ac + Cm0_decalage
 
 # ========== Control power ==========
-k_yaw   = rho * tail_surface_area * math.sin(cant) ** 2 * l_t
-k_pitch = rho * tail_surface_area * math.cos(cant) ** 2 * l_t
+# Moment = k * V^2 * deflection (rad), without propwash: the site's formula,
+# and the same one SimpleActuators.moments applies.
+_k_tail = 0.5 * rho * tail_area * a_v * tail_tau * l_t
+k_yaw   = _k_tail * math.sin(cant)
+k_pitch = _k_tail * math.cos(cant)
 
 # ========== Output ==========
 SITE = {  # published values on keithblackstock.github.io, for comparison
-    "AR": 7.09, "Cl_alpha": 4.826, "Cm_alpha": -0.386, "V_stall": 6.70,
-    "C_V": 0.0535, "a_v": 3.83, "CY_beta": -0.805, "Cn_beta": 0.205,
+    "AR": 7.09, "Cl_alpha": 4.826, "Cm_alpha": -0.337, "V_stall": 6.70,
+    "C_V": 0.0463, "a_v": 3.75, "CY_beta": -0.805, "Cn_beta": 0.174,
     "Cl_beta": -0.042, "Cl_p": -0.804, "Cn_p": -0.087, "Cl_r": 0.174,
-    "Cn_r": -0.157, "k_yaw": 3.23e-4, "k_pitch": 3.85e-4,
+    "Cn_r": -0.117, "tail_tau": 0.748, "k_yaw": 2.09e-3, "k_pitch": 2.28e-3,
 }
 
 
@@ -248,7 +251,7 @@ def main():
         ("CY_beta", CY_beta, "1/rad"), ("Cn_beta", Cn_beta, "1/rad"),
         ("Cl_beta", Cl_beta, "1/rad"), ("Cl_p", Cl_p, "1/rad"), ("Cn_p", Cn_p, "1/rad"),
         ("Cl_r", Cl_r, "1/rad"), ("Cn_r", Cn_r, "1/rad"),
-        ("k_yaw", k_yaw, "kg"), ("k_pitch", k_pitch, "kg"),
+        ("tail_tau", tail_tau, ""), ("k_yaw", k_yaw, "kg"), ("k_pitch", k_pitch, "kg"),
     ]
     print(f"SimpleModel stability derivatives: {AIRFRAME}")
     print("-" * 50)
@@ -271,7 +274,6 @@ def main():
     print(f"  Cl_beta (total)    = {Cl_beta + CY_beta * Z_CP / b:.4f} 1/rad  (dihedral + side force)")
     print(f"  V_H                = {V_H:.4f}")
     print(f"  AR_v               = {AR_v:.3f}")
-    print(f"  tail_tau           = {tail_tau:.3f}")
     print(f"  d_eps/d_alpha      = {d_eps_d_alpha:.3f}")
     print(f"  x_np / MAC         = {x_np:.4f}")
     print(f"  CG / MAC           = {CG_frac:.4f}"

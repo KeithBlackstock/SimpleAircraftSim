@@ -8,9 +8,9 @@ g   = 9.81   # m/s^2
 
 # --- Aircraft mass / inertia ---
 # mass and inertias come from SimpleCalculator (per airframe). The inertias
-# are a component-mass estimate, not measured; the old Foamfly datums were
-# Ixx 4.76e-3, Iyy 3.13e-3, Izz 7.12e-3 kg·m² (likely a uniform-density CAD
-# export, ~3x high in roll and yaw).
+# are a component-mass estimate, not measured; the site used to publish
+# Ixx 4.76e-3, Iyy 3.13e-3, Izz 7.12e-3 kg·m² for Foamfly (removed 2026-12-20:
+# Ixx exceeded m*b^2/12 = 3.70e-3, all the mass spread along the span).
 
 # --- Geometry and aero derivatives: computed in SimpleCalculator ---
 # Edit geometry there, not here; these names are re-exported for the sim.
