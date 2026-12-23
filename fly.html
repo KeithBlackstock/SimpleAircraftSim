@@ -64,7 +64,7 @@
   <div id="lognote">Blackbox CSV, firmware columns + sim truth, 50 Hz</div>
 </div>
 <div id="banner">CRASHED · resetting</div>
-<div id="help">Right stick: roll / pitch · D-pad ↑↓: throttle (hold to adjust) · ○: SAM/direct · △: mission · Options: reset · □: log
+<div id="help">Right stick: roll / pitch · Left stick: orbit camera · D-pad ↑↓: throttle (hold to adjust) · ○: SAM/direct · △: mission · Options: reset · □: log
   &nbsp;|&nbsp; Keys: arrows, W/S throttle, [ ] trim, R reset, X SAM/direct, M mission, L log, G wind, O orbit (drag), C chase</div>
 
 <script type="module">
@@ -93,6 +93,21 @@ orbit.enableDamping = true;
 orbit.enablePan = false;
 orbit.enableZoom = false;
 let orbitMode = false, orbitSnap = true;
+const ORBIT_RATE = 2.2;                                    // rad/s at full left stick
+const orbitStick = { x: 0, y: 0 }, orbitSph = new THREE.Spherical(), orbitArm = new THREE.Vector3();
+function enterOrbit() {
+  orbitMode = true;
+  orbitSnap = true;
+  orbit.enabled = true;
+}
+// Left stick swings the camera around the target: right = camera goes left (view pans right), up = camera goes up.
+function stickOrbit(dtSec) {
+  if (!orbitStick.x && !orbitStick.y) return;
+  orbitSph.setFromVector3(orbitArm.subVectors(camera.position, orbit.target));
+  orbitSph.theta -= orbitStick.x * ORBIT_RATE * dtSec;
+  orbitSph.phi = Math.max(0.05, Math.min(Math.PI - 0.05, orbitSph.phi + orbitStick.y * ORBIT_RATE * dtSec));
+  camera.position.copy(orbit.target).add(orbitArm.setFromSpherical(orbitSph));
+}
 window.addEventListener("resize", () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
@@ -393,11 +408,7 @@ window.addEventListener("keydown", (e) => {
   if ((e.key === "x" || e.key === "X") && !e.repeat) toggleMode();
   if ((e.key === "m" || e.key === "M") && !e.repeat) toggleMission();
   if ((e.key === "g" || e.key === "G") && !e.repeat) toggleWind();
-  if ((e.key === "o" || e.key === "O") && !e.repeat) {
-    orbitMode = true;
-    orbitSnap = true;
-    orbit.enabled = true;
-  }
+  if ((e.key === "o" || e.key === "O") && !e.repeat) enterOrbit();
   if ((e.key === "c" || e.key === "C") && !e.repeat) {
     orbitMode = false;
     orbit.enabled = false;
@@ -414,10 +425,14 @@ function readInput(dtSec) {
   const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
   const pad = pads.find((p) => p.mapping === "standard") || pads[0];
   let roll = 0, pitch = 0;
+  orbitStick.x = orbitStick.y = 0;
   if (pad) {
     $("pad").textContent = pad.id.slice(0, 48);
     roll = dz(pad.axes[2] || 0);
     pitch = -dz(pad.axes[3] || 0);                 // push forward = + = nose down (ch2)
+    orbitStick.x = dz(pad.axes[0] || 0, 0.12);
+    orbitStick.y = dz(pad.axes[1] || 0, 0.12);     // push forward = - = camera up
+    if (!orbitMode && (orbitStick.x || orbitStick.y)) enterOrbit();
     const pressed = (i) => !!(pad.buttons[i] && pad.buttons[i].pressed);
     if (pressed(12)) latchedThrottle = Math.min(1, latchedThrottle + 0.6 * dtSec);
     if (pressed(13)) latchedThrottle = Math.max(0, latchedThrottle - 0.6 * dtSec);
@@ -491,6 +506,7 @@ function frame(now) {
         orbit.target.add(orbitDelta);
         orbitLastPos.copy(tmp);
       }
+      stickOrbit(dtSec);
       orbit.update();
     } else {
       // Chase along the flight direction: use recent trail as the velocity proxy

@@ -8,6 +8,7 @@ sticks and state with this process over a local websocket.
 Controls (Mode 2, like the transmitter):
     Right stick X     roll request   (ch1, common slot)
     Right stick Y     pitch request  (ch2; push = nose down)
+    Left stick        orbit camera (C key returns to chase)
     D-pad up/down     latching throttle (hold to adjust, release to keep setting)
     Options           reset (also automatic 2 s after a crash)
     Circle            SAM / direct mode (also the HUD button)
@@ -378,7 +379,7 @@ async def run(args):
     clients = set()
 
     async def index(_):
-        return web.FileResponse(HERE / "fly.html")
+        return web.FileResponse(HERE / "fly.html", headers={"Cache-Control": "no-cache"})   # always pick up page edits
 
     mesh_bytes, surfaces = prepare_mesh(model_path, MODEL_FRAMES[args.model_frame][1], np,
                                         MEASURED_HINGES.get(args.model_frame))

@@ -68,13 +68,14 @@ Engage SAM on the ground before takeoff, then toggle it in or out as needed duri
 | Input | Action |
 |---|---|
 | Right stick X / Y | Roll / pitch angle request (SAM; push = nose down) |
+| Left stick X / Y | Orbit camera (moving it switches to orbit view; C returns to chase) |
 | D-pad up / down | Latching throttle (hold to adjust, release to keep setting) |
 | Circle | SAM / direct mode (also the HUD button) |
 | Triangle | Fly mission on/off (also the HUD button) |
 | Options | Reset (also 2 s after a crash) |
 
 Keyboard fallback: arrows, W/S throttle, `[` `]` trim, R reset, X SAM/direct, M mission, L log,
-G wind on/off, O orbit camera, C chase camera. In orbit view, drag to swing around the aircraft; the view
+G wind on/off, O orbit camera, C chase camera. In orbit view, use the left stick or drag to swing around the aircraft; the view
 follows the aircraft. Press a gamepad button on the page once so the browser exposes the pad.
 Starts 10 m up at 10 m/s, heading north. Needs `aiohttp`; the page loads Three.js from a CDN.
 
