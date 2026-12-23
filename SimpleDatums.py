@@ -51,8 +51,9 @@ Cl_post_stall_neg    = -0.5    # assumed; same fraction of the peak as the posit
 # that best matched the real logs' peak roll rates earlier). Lowered to 1.5
 # for a harsher stall: less lift and roll damping past it, same stall onset.
 # Lowered to 1.4 (2026-12-19, by feel) along with sharper 5 s gusts; 1.25 was
-# tried and set back. It shapes the stall once it happens, not its entry.
-CN90                 = 1.4
+# tried and set back. Lowered to the textbook 1.2 (2026-12-23, user's choice).
+# It shapes the stall once it happens, not its entry.
+CN90                 = 1.2
 alpha_flatplate_deg  = 30.0
 k_drag          = 0.005   # lumped drag coefficient
 
