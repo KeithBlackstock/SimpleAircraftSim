@@ -19,7 +19,7 @@ Each flight is PATH or PATH:key=value,key=value with keys:
   end=SECONDS     drop samples after this log time (crash, RC link loss)
   impact=SECONDS  keep the whole log in 3D, mark the impact, stop chart/figures there
   label=TEXT      button text (default "Flight N" from the file name)
-  note=TEXT       shown under the chart and in the notes (firmware, conditions)
+  note=TEXT       shown in the line above the chart (firmware, conditions)
 A comma inside a value starts a new option, so keep commas out of labels and notes.
 
 Requires numpy. CSV columns used: seq, elapsed_s, ground_speed_mps, heading_deg,
@@ -131,26 +131,15 @@ def main():
     ap.add_argument("--title", default="Pilot-3 flights: what the estimator sees versus what the GPS track requires")
     ap.add_argument("--width", type=float, default=3.2, help="ribbon width, m (drawn wingspan)")
     a = ap.parse_args()
-    data, notes, sources = {}, [], []
+    data = {}
     for i, spec in enumerate(a.flights):
         path, kw = parse_spec(spec)
         D = prepare(path, **kw)
         data[f"f{i}"] = D
-        sources.append(os.path.basename(path))
-        extra = []
-        if kw.get("end") is not None:
-            extra.append(f"cut at {kw['end']:g} s")
-        if kw.get("impact") is not None:
-            extra.append(f"impact marked at {kw['impact']:g} s")
-        if extra or D["note"]:
-            notes.append(f"<li>{html.escape(D['label'])}: "
-                         f"{html.escape('; '.join(([D['note']] if D['note'] else []) + extra))}.</li>")
         print(f"{D['label']}: {len(D['t'])} samples, launch at {D['t'][D['launch']]:.1f} s", file=sys.stderr)
     blob = json.dumps(data, separators=(",", ":")).replace("</", "<\\/")
     page = (TEMPLATE.replace("__TITLE__", html.escape(a.title))
             .replace("__WIDTH__", f"{a.width:g}")
-            .replace("__NOTES__", "\n".join(notes))
-            .replace("__SOURCES__", html.escape(", ".join(sources)) + ". Wi-Fi telemetry.")
             .replace("__DATA__", blob))
     open(a.out, "w", encoding="utf-8").write(page)
     print(f"wrote {a.out}", file=sys.stderr)
@@ -165,7 +154,7 @@ TEMPLATE = r'''<!DOCTYPE html>
    IDEA: a scientific plate from a flight-test report, two sorties side by side
    PICTURE: rotatable 3D GPS track, wing-attitude ribbon, logged vs GPS-implied bank
    COLOUR/TYPE: white plate, ink, carmine + prussian; Literata
-   LAYOUT: controls, plot fills first screen, notes in a narrow column below */
+   LAYOUT: controls, plot fills first screen, chart below */
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1217);--ink:light-dark(#10131a,#e8eaef);--mute:light-dark(#5b6270,#9aa2b1);--rule:light-dark(#e3e5ea,#252a33);--red:light-dark(#c1121f,#ff5d6a);--blue:light-dark(#0b4f8a,#6fb3ff)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
@@ -182,9 +171,7 @@ h1{font-size:clamp(28px,4vw,44px);line-height:1.05;font-weight:600;margin:0 0 6p
 .ctl button[aria-pressed=true]{border-color:var(--blue);color:var(--blue)}
 .ctl button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 #plot{height:min(72vh,680px);min-height:380px;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)}
-.ts h2{font-size:22px;margin:24px 0 4px;text-wrap:balance}#ts{height:min(70vh,560px);min-height:420px}
-.notes{max-width:68ch}.notes h2{font-size:20px;margin:20px 0 6px}
-.notes li{margin:4px 0}.small{font-size:14px;color:var(--mute)}
+.ts{padding-top:14px}#tsSub:empty{display:none}#ts{height:min(70vh,560px);min-height:420px}
 </style></head><body>
 <main class="band">
 <h1>__TITLE__</h1>
@@ -198,28 +185,8 @@ h1{font-size:clamp(28px,4vw,44px);line-height:1.05;font-weight:600;margin:0 0 6p
 </div>
 <div id="plot"></div>
 <section class="ts">
-<h2 id="tsTitle">Logged attitude against what the GPS track requires</h2>
 <p class="sub" id="tsSub"></p>
 <div id="ts"></div>
-</section>
-<section class="notes">
-<h2>How it was built</h2>
-<ul>
-<li>Time comes from the flight controller's loop counter, not the time each frame reached the PC: Wi-Fi delivers frames in bursts, which bunched samples together and put kinks in the track.</li>
-<li>Position is the logged GPS latitude and longitude, converted to metres east and north of the launch point. Altitude is baro relative to the first two seconds, run through a 5-sample median.</li>
-<li><b>GPS-implied bank</b> is the bank a coordinated turn needs: tan φ = V·ω/g, with ω the heading rate fitted over ±0.6 s and V the GPS ground speed. In that mode the ribbon's pitch is the baro climb angle plus 5° (about the angle of attack at these speeds), so it is an estimate, not a measurement.</li>
-<li><b>Roll error</b> is logged roll minus GPS-implied bank. Red means the flight controller thought the right wing was lower than it really was; blue, the left wing.</li>
-<li>The ribbon is the wing's span axis rotated by heading, pitch and roll, so it twists as the aircraft banks. The coloured top surface faces up in upright flight; a grey stretch facing up means more than 90° of bank. Its __WIDTH__ m width is exaggerated relative to the real span for visibility. Everything is drawn at true vertical scale, so bank and climb angles look as they were.</li>
-<li>With the ribbon on, the flight is resampled to 20 Hz with time-based cubic splines and lightly smoothed, which softens the sharpest roll peaks slightly. Hover shows the nearest real sample and marks interpolated stretches.</li>
-</ul>
-<h2>Limits</h2>
-<ul>
-<li>This is the ground track: wind drift is in it, and wind also skews the GPS-implied bank around a circle (overstated downwind, understated upwind). Over a full circle it roughly averages out.</li>
-<li>Where a flight has an impact marker, the 3D track runs to the end of the log but the chart and figures stop at the last sample before the impact.</li>
-<li>Dropouts in the log are bridged by the spline; hover marks interpolated stretches. A low logging rate undersamples fast roll oscillations.</li>
-__NOTES__<li>Baro drifts by a metre or two while the plane is carried by hand, so altitudes are relative and approximate.</li>
-</ul>
-<p class="small">Source: __SOURCES__</p>
 </section>
 </main>
 <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
@@ -277,8 +244,7 @@ function drawTS(D,S,ink,mute,grid,red,blue){
     margin:{l:56,r:12,t:8,b:44},hovermode:'x unified',legend:{orientation:'h',y:1.08,x:0},shapes,
     xaxis:{title:{text:'time in log (s)',font:{color:mute}},color:mute,gridcolor:grid,anchor:'y2'},
     yaxis:ax('roll',[0.54,1]),yaxis2:ax('pitch',[0,0.44])},{responsive:true,displaylogo:false});
-  const turns=idx.filter(i=>D.v[i]>5&&Math.abs(D.br[i])>10), wrong=turns.filter(i=>Math.sign(D.roll[i])!==Math.sign(D.br[i])).length;
-  document.getElementById('tsSub').textContent=`${D.label}${D.note?' · '+D.note:''}. In turns, logged roll is on the wrong side of level ${Math.round(100*wrong/Math.max(1,turns.length))}% of the time (shaded). The blue lines use only GPS speed, heading rate and baro, so most of the gap between red and blue is estimator error; the GPS bank assumes a coordinated turn and carries some wind error.`;
+  document.getElementById('tsSub').textContent=D.note;
 }
 function build(){
   const D=ALL[F], S=series(D), L=D.launch, end=S.N-1;
