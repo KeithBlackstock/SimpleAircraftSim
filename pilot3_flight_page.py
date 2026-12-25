@@ -92,7 +92,7 @@ def prepare(path, end=None, impact=None, label=None, note=None, launch_speed=2.5
         if V[i] > 5:
             br[i] = math.degrees(math.atan(V[i] * math.radians(fit_rate(t, hdu, i, 0.6)) / 9.81))
             cl = fit_rate(t, zm, i, 0.8)
-            gam[i] = math.degrees(math.asin(max(-1, min(1, cl / max(V[i], 1)))))
+            gam[i] = math.degrees(math.atan2(cl, max(V[i], 1)))
     if label is None:
         m = re.search(r"(\d+)(?!.*\d)", os.path.basename(path))
         label = f"Flight {m.group(1)}" if m else os.path.splitext(os.path.basename(path))[0]

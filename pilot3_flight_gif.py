@@ -95,10 +95,12 @@ def resample(p, dt=0.05):
     tq = np.arange(t[0], t[-1], dt)
     P = lambda y: PchipInterpolator(t, y)(tq)
     hd = np.degrees(np.unwrap(np.radians(p["hd"])))
+    z = gaussian_filter1d(P(p["z"]), 2)
+    v = np.hypot(P(p["v"]), np.gradient(z, tq))
     return dict(
         t=tq,
         e=gaussian_filter1d(P(p["e"]), 1.5), n=gaussian_filter1d(P(p["n"]), 1.5),
-        z=gaussian_filter1d(P(p["z"]), 2), v=P(p["v"]),
+        z=z, v=v,
         roll=gaussian_filter1d(P(p["roll"]), 2), pitch=gaussian_filter1d(P(p["pitch"]), 2),
         psi=gaussian_filter1d(P(hd), 2), rt=P(p["rt"]) if np.isfinite(p["rt"]).all() else p["rt"][np.searchsorted(t, tq, side="right") - 1])   # blank in direct mode
 
