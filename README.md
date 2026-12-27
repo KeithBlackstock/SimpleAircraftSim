@@ -14,7 +14,7 @@ or its direct mode.
 | `Controls_PD.py` | Main-branch firmware SAM port (soft-P plus Euler-rate D), direct mode, PATH and Cruise ports, disturbance impulses. |
 | `Controls_PA.py` | PA variant with linear P attenuated by Euler-rate magnitude. Stick shaping, feedforward, trim, PATH, Cruise and actuator calibration match PD. |
 | `SimpleModel.py` | 6-DOF sim: `Aircraft.step()` at 100 Hz. |
-| `fly.py`, `fly.html` | Live flight: real-time physics server + Three.js page, gamepad via the browser's Gamepad API. The ruddervators animate about their hinge lines (STEP-measured for the Foamfly mesh, fitted from the mesh for Glass Box). The HUD's log button (L / Square) records a blackbox CSV to `logs/`: the firmware dashboard's columns plus sim-only truth, at 50 Hz. |
+| `fly.py`, `fly.html` | Live flight: real-time physics server + Three.js page, gamepad via the browser's Gamepad API. The ruddervators animate about their hinge lines (STEP-measured for the Foamfly mesh, fitted from the mesh for Glass Box). The HUD's log button (L / Square) records a blackbox CSV to `logs/`: the firmware dashboard's columns plus sim-only truth, at 50 Hz. `q_tail_pa` is the dynamic pressure at the tail, propwash included. `s1_aoa_deg`/`s4_aoa_deg` are the angles at which the air meets the fixed tail panels, without ruddervator deflection or propwash. |
 | `fit_lateral.py` | Lateral-derivative fitting against logs. |
 | `flight_page_gif.bat` | Builds the flight page and GIF from a log: double-click to choose a CSV, or drop one on it. Saves both next to the log. |
 | `pilot3_flight_page.py`, `pilot3_flight_gif.py` | Interactive page and GIF renderers shared with real flight logs. |

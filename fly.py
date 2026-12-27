@@ -65,7 +65,7 @@ LOG_COLS = ["elapsed_s", "seq", "pitch_deg", "pitch_target_deg", "pitch_rate_dps
             "pwm_s1_us", "pwm_s4_us", "pwm_s2_us", "gps_lat_deg", "gps_lon_deg",
             "pitch_kp", "roll_kp", "pitch_kd", "roll_kd", "pitch_ff", "roll_ff", "max_pitch_deg", "max_roll_deg",
             "sim_t_s", "airspeed_mps", "alpha_deg", "beta_deg", "p_dps", "q_dps", "r_dps",
-            "elev_us", "rud_us", "d1_deg", "d4_deg", "throttle", "stick_roll", "stick_pitch",
+            "elev_us", "rud_us", "d1_deg", "d4_deg", "q_tail_pa", "s1_aoa_deg", "s4_aoa_deg", "throttle", "stick_roll", "stick_pitch",
             "cl_left", "cl_right", "crashed", "mission", "path_leg", "mode",
             "wind_enabled", "wind_speed_mps", "gust_speed_mps", "gust_period_s", "wind_total_mps"]
 SEND_HZ = 60.0
@@ -286,6 +286,8 @@ class LiveSim:
         v_n, v_e = ac.velocity[0], ac.velocity[1]
         s1, s4 = ac.ruddervators.pulses
         thr = self.throttle
+        q_tail = 0.5 * M.datums.rho * info["tail_speed"] ** 2        # includes propwash
+        s1_aoa, s4_aoa = M.tail_panel_aoa(M.body_velocity(info["speed"], info["alpha"], info["beta"]), omega)
         r = lambda x, n=3: "" if x is None else round(float(x), n)      # no targets in direct mode: blank
         self.log_rows.append([
             r(time.monotonic() - self.log_t0), len(self.log_rows),
@@ -297,7 +299,8 @@ class LiveSim:
             *[self.sam_cfg[k] for k in self.cfg_cols],
             r(ac.t), r(info["speed"]), r(math.degrees(info["alpha"])), r(math.degrees(info["beta"])),
             *[r(math.degrees(w)) for w in omega],
-            r(elev, 1), r(rud, 1), r(info["d1"]), r(info["d4"]), r(thr),
+            r(elev, 1), r(rud, 1), r(info["d1"]), r(info["d4"]),
+            r(q_tail, 1), r(math.degrees(s1_aoa)), r(math.degrees(s4_aoa)), r(thr),
             r(self.sticks["roll"]), r(self.sticks["pitch"]),
             r(info["cl_left"]), r(info["cl_right"]), int(ac.crashed),
             self.mission_state(), self.path.leg, "sam" if self.sam else "direct",

@@ -143,6 +143,35 @@ def tail_speed(v_body, thrust):
     return math.sqrt((1.0 - eta) * v2_free + eta * v2_wash)
 
 
+def body_velocity(speed, alpha, beta):
+    """Air-relative velocity in body axes (m/s) from airspeed, alpha, beta (rad)."""
+    return speed * np.array([math.cos(beta) * math.cos(alpha), math.sin(beta),
+                             math.cos(beta) * math.sin(alpha)])
+
+
+def tail_panel_aoa(v_body, omega):
+    """Angle (rad) at which the air meets each fixed tail panel, as (S1, S4) =
+    (left, right). Positive when the air comes from below/outside the V,
+    negative when the panel is making download. Diagnostic only: the flight
+    model lumps the fixed tail into Cm_alpha, Cn_beta, Cm_q etc.
+    Includes wing downwash, tail incidence, the tail's own motion (omega x r)
+    and the panel cant. Leaves out ruddervator deflection, propwash and
+    sidewash. Downwash is counted from the wing's zero-lift angle, as in Cm0."""
+    eps = datums.d_eps_d_alpha * (math.atan2(v_body[2], v_body[0]) - math.radians(datums.alpha_0_deg))
+    inc, cant = math.radians(datums.decalage_deg), math.radians(datums.tail_cant_deg)
+    chord = np.array([math.cos(inc), 0.0, math.sin(inc)])       # leading edge down
+    down = np.array([-math.sin(inc), 0.0, math.cos(inc)])
+    ce, se = math.cos(eps), math.sin(eps)
+    out = []
+    for s in (-1.0, 1.0):                                       # S1 left, S4 right
+        r = [-datums.l_t, s * datums.tail_cp_lateral_m, -datums.tail_cp_height_m]
+        u, v, w = np.asarray(v_body, float)
+        flow = np.array([u * ce + w * se, v, w * ce - u * se]) + np.cross(omega, r)
+        normal = math.cos(cant) * down + np.array([0.0, s * math.sin(cant), 0.0])
+        out.append(math.atan2(float(flow @ normal), float(flow @ chord)))
+    return tuple(out)
+
+
 # GPS reference for the blackbox lat/lon columns (any field works; the
 # renderers convert back to metres east/north of the launch point).
 LAT0, LON0 = 42.1462, -71.5140

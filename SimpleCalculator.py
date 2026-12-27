@@ -68,7 +68,7 @@ nu               = 0.80       # tail efficiency (neutral point and Cm_q)
 thrust       = 1.177      # N, max thrust
 h_T          = 0.017      # m, thrust line offset above CG
 phi_T_deg    = 10.0       # motor tilt, nose-down (deg)
-decalage_deg = 5.0        # tailplane incidence below wing datum (deg)
+decalage_deg = 3.0        # tailplane incidence below wing datum, as built (deg) [user est; ideal ~5]
 
 # Mass breakdown for the inertia estimate [est]. Positions are along the
 # fuselage from the CG (+ forward), measured from the CAD meshes with the CG
@@ -116,10 +116,12 @@ PRESETS = {
         # LE sweep and taper ~0.88).
         "lambda_taper":     0.9,         #                                      [user, trial]
         "Lambda_LE_deg":    2.0,         # deg                                  [user, trial]
-        # CG 33.2 mm behind the root LE (user: about right, 2026-12-17); with
-        # the sweep that is ~0.31 MAC, not 0.33.
-        "CG_from_root_le":  0.0332,      # m                                    [user]
-        "l_t":              0.192,       # m, CG (0.33 MAC) to panel 1/4-chord  [mesh]
+        # CG 30 mm behind the root LE (user, 2026-12-27; was 33.2, not measured
+        # yet); with the sweep that is ~0.26 MAC. The mesh distances below were
+        # taken from a CG at 33.2 mm, so each is shifted by the same 3.2 mm: l_t,
+        # fuselage_nose, fuselage_tail and point_masses. Move them with the CG.
+        "CG_from_root_le":  0.0300,      # m                                    [user]
+        "l_t":              0.1952,      # m, CG to panel 1/4-chord             [mesh]
         "tail_panel_area":  0.00634,     # m^2, one panel (39.2 fixed + 24.2 movable cm^2) [mesh]
         "tail_span":        0.1035,      # m, one panel's span                  [mesh]
         "tail_cant_deg":    42.5,        # deg (movable 42.5, fixed 44.1)       [mesh]
@@ -131,16 +133,16 @@ PRESETS = {
         # (CY_beta * Z_CP / b) stays as assumed from Foamfly.
         "Gamma_deg":        3.5,         # deg, lift-weighted equivalent        [mesh]
         "Gamma_eff_deg":    6.0,         # deg, Foamfly's +2.5 side-force offset kept
-        # Mass breakdown [est]; positions from GB_OBJ with CG at 0.33 MAC.
+        # Mass breakdown [est]; positions from GB_OBJ, from the CG.
         "wing_mass":        0.045,
         "tail_mass":        0.010,
         "point_masses": {
-            "battery":    (0.030, 0.080),
-            "avionics":   (0.025, 0.040),
-            "motor+prop": (0.020, -0.102),   # prop/motor ~10 cm behind the CG
+            "battery":    (0.030, 0.0768),
+            "avionics":   (0.025, 0.0368),
+            "motor+prop": (0.020, -0.1052),   # prop/motor ~10 cm behind the CG
         },
-        "fuselage_nose":    0.164,
-        "fuselage_tail":    0.244,
+        "fuselage_nose":    0.1608,
+        "fuselage_tail":    0.2472,
         "fuselage_width":   0.050,
         # Side profile, measured as for Foamfly.
         "fuselage_side_area":   0.0193,            # m^2                       [mesh]
@@ -248,15 +250,20 @@ Cn_r = -2 * a_v * C_V * l_t / b                         # tail only
 Cm_q = -2 * nu * a_t * V_H * l_t / MAC                  # tail only
 
 # ========== Zero-alpha pitching moment (aero) ==========
-# Cm0 = wing camber moment + tail incidence (decalage). Thin-airfoil
+# Cm0 = wing camber moment + tail incidence (decalage) + downwash. Thin-airfoil
 # parabolic camber: alpha_0 = -2m (rad), Cm_ac = -(pi/2) m, so the zero-lift
 # angle sets the camber estimate [est]. The tail sits decalage_deg below the
 # wing datum, so at zero wing alpha it carries a download -> nose-up moment.
+# Downwash follows lift, so it is counted from the zero-lift angle: a cambered
+# wing still lifts at zero alpha, and that downwash (eps_0) adds to the
+# download. Until 2026-12-27 eps_0 was left out and decalage_deg was 5.
 # The thrust-line moment is throttle-dependent and applied in SimpleModel.
 camber        = -math.radians(alpha_0_deg) / 2.0
 Cm_ac         = -(math.pi / 2.0) * camber
 Cm0_decalage  = nu * V_H * a_t * math.radians(decalage_deg)
-Cm0           = Cm_ac + Cm0_decalage
+eps_0         = -d_eps_d_alpha * math.radians(alpha_0_deg)   # rad, downwash at zero alpha
+Cm0_downwash  = nu * V_H * a_t * eps_0
+Cm0           = Cm_ac + Cm0_decalage + Cm0_downwash
 
 # ========== Control power ==========
 # Moment = k * V^2 * deflection (rad), without propwash: the site's formula,
@@ -297,7 +304,8 @@ def main():
           f"structure {structure_mass * 1e3:.0f} g)")
     print(f"  k_x / k_y          = {math.sqrt(Ixx / mass) * 100:.1f} / {math.sqrt(Iyy / mass) * 100:.1f} cm "
           f"(radius of gyration)")
-    print(f"  Cm0                = {Cm0:+.4f} (camber {Cm_ac:+.4f}, decalage {Cm0_decalage:+.4f}); "
+    print(f"  Cm0                = {Cm0:+.4f} (camber {Cm_ac:+.4f}, decalage {Cm0_decalage:+.4f}, "
+          f"downwash {Cm0_downwash:+.4f}); "
           f"thrust line {h_T * 100:.1f} cm above CG, tilt {phi_T_deg:g} deg")
     print(f"  CL (trim)          = {CL_trim:.4f}")
     print(f"  Cm_q               = {Cm_q:.3f} 1/rad")

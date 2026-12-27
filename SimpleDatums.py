@@ -21,7 +21,7 @@ from SimpleCalculator import (                                   # noqa: E402
     Cn_beta, Cn_r, Cl_p, Cn_p, Cl_r, C_V, a_v, CY_beta, Cl_beta,
     V_stall, alpha_trim_deg, Cl_max,
     k_yaw, k_pitch, thrust, h_T, phi_T_deg,
-    tail_area, tail_surface_area, tail_cant_deg, tail_tau,
+    tail_area, tail_surface_area, tail_cant_deg, tail_tau, decalage_deg, d_eps_d_alpha,
 )
 tail_lift_slope = a_v     # rad^-1 per panel (same AR basis as a_v)
 
