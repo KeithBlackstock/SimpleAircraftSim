@@ -4,7 +4,10 @@
 % SIM_AIRFRAME=glassbox, SIM_CONTROL_SCHEME=PA and decalage_deg = 5; they are
 % model values, not measured flight values. The analysis scripts were one-off
 % and are not in this repository. Sim figures include the fuselage term in
-% Cn_beta added on 2026-12-25.
+% Cn_beta added on 2026-12-25. Airspeed estimate added 2026-12-27. They predate
+% the 2026-12-27 trim change in SimpleCalculator.py (decalage_deg = 3, downwash
+% counted from zero lift), which shifts pitch trim but not stability.
+% They also use the CG at 33.2 mm behind the root LE; it is 30 mm since that date.
 
 \documentclass{article}
 \usepackage[margin=1in]{geometry}
@@ -24,8 +27,9 @@ departed at about 46~s.
 \begin{itemize}
 \item \textbf{The bank shortfall is explained by the control law plus a steady
   left-rolling tendency.} SAM's roll command shrinks as the aircraft banks and
-  reaches zero at $35\degr$. The aircraft needed about $105\us$ of right command
-  to hold $8\degr$, so it stopped there. SAM never used more than $155\us$ of
+  reaches zero at $35\degr$. The aircraft needed about $105\us$ of right command,
+  or $2.4$--$2.9\degr$ of net roll deflection, to hold $8\degr$, so it stopped
+  there. SAM never used more than $155\us$ of
   its $250\us$ limit.
 \item \textbf{The likely source of the left tendency is uneven dihedral and
   washout.} The unevenness is known; its size in flight has not been measured.
@@ -90,6 +94,7 @@ Net roll deflection $\delta$ & $2.4\degr$ mean \\
 Pitch-up command & $273\us$ mean \\
 Time with S1 past its calibrated $20\degr$ & 82\% \\
 Ground speed & 10.5 m/s mean \\
+Estimated airspeed (18--46 s) & about 10 m/s mean \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -98,6 +103,13 @@ At the same pitch command, the full $250\us$ would give about $7.5\degr$ of
 $\delta$ by the bench calibration. The pitch-up demand kept S1 near the end of
 its travel, so most of the measured roll deflection came from S4. Whether S1
 physically stops at $20\degr$ is unknown.
+
+\textbf{Airspeed estimate.} Ground speed varied with track, from about 7.5~m/s
+heading north-northwest to 12.5~m/s heading southeast. Fitting one constant
+wind and one constant airspeed to 18--45~s gives a wind of 2.0--2.6~m/s from the
+northwest (about $320\degr$) and leaves about 0.3~m/s of scatter. Airspeed below
+is ground velocity minus that wind. It is an estimate: the real wind may have
+changed with height and time.
 
 \subsection*{4. Why SAM stops short}
 
@@ -118,6 +130,10 @@ bias and $h$ is the self-levelling tendency. The settled bank is
 At full right stick with $h = 0$ this is $\phi = 35\degr - B/4.36$. With
 $B = 105\us$ it gives $11\degr$, close to the $8\degr$ flown. Roll-rate
 attenuation probably accounts for some of the difference.
+
+Here $B$ and $h$ are in command units, because this equation describes what SAM
+sends. They match surface deflection only while neither panel is at its
+endpoint. Section~5 compares the sim and the flight in degrees.
 
 \begin{itemize}
 \item \textbf{There is no holding input at a full-stick target.} Both terms are
@@ -193,32 +209,61 @@ sim's.
 
 \subsubsection*{Self-levelling $h$ in the sim}
 
-Values are near wings level, in $\mu$s per degree of bank. Negative means the
-turn tightens by itself.
+Values are near wings level, in degrees of net roll deflection $\delta$ per
+degree of bank. Negative means the turn tightens by itself.
 
 \begin{center}
 \begin{tabular}{lcc}
 \toprule
 Airspeed & Level flight & Climbing 1.5 m/s \\
 \midrule
-8.5 m/s & $-1.1$ & $-1.7$ \\
-9 m/s & $-0.8$ & $-1.4$ \\
-10.5 m/s & $-0.3$ & $-0.8$ \\
-12 m/s & $0.0$ & $-0.4$ \\
-14 m/s & $+0.1$ & not enough thrust \\
+8.5 m/s & $-0.028$ & $-0.043$ \\
+9 m/s & $-0.021$ & $-0.035$ \\
+10.5 m/s & $-0.007$ & $-0.019$ \\
+12 m/s & $-0.001$ & $-0.010$ \\
+14 m/s & $+0.002$ & not enough thrust \\
 \bottomrule
 \end{tabular}
 \end{center}
 
 A tail incidence of $3\degr$ (the prototype) gives the same $h$ as $5\degr$; the
-extra incidence saves about $50\us$ of pitch-up command. \textbf{The sign of $h$
+extra incidence saves about $1.1\degr$ of pitch-up deflection. \textbf{The sign of $h$
 on the real aircraft is unknown.} The sim is close to neutral, and a somewhat
 lower $C_{n_\beta}$ turns slow tightening into slow levelling.
 
-In the sim, holding $8\degr$ right at 10.5~m/s in a 1.5~m/s climb takes about
-$6\us$ of \emph{left} command. Flight~8 took $105\us$ of \emph{right} command.
-That gap of about $110\us$ comes from something the model omits, such as the
-uneven wing.
+\textbf{Sim against flight, in degrees.} The comparison uses the net roll
+deflection $\delta$ needed to hold $8\degr$ of right bank in a 1.5~m/s climb.
+The sim is flown at the estimated flight airspeed of 10~m/s.
+
+\begin{center}
+\begin{tabular}{lc}
+\toprule
+Case & $\delta$ (positive right) \\
+\midrule
+Sim, $5\degr$ tail incidence & $-0.2\degr$ \\
+Sim, $3\degr$ tail incidence & $-0.2\degr$ \\
+Flight 8, if S1 stops at $20\degr$ & $+2.4\degr$ \\
+Flight 8, if S1 keeps moving past $20\degr$ & $+2.9\degr$ \\
+\midrule
+Model--flight discrepancy & $2.6$--$3.1\degr$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Servo commands are not compared, because microseconds stop measuring deflection
+once a surface reaches its endpoint, and S1 was past its calibrated $20\degr$ for
+82\% of the turn. In degrees the contributions separate:
+\begin{itemize}
+\item \textbf{Tail incidence} contributes nothing to the discrepancy. It changes the
+  pitch-up deflection needed (about $1.1\degr$ more at $3\degr$), which pushes S1
+  closer to its endpoint, but not the $\delta$ needed to hold the bank.
+\item \textbf{S1 saturation} is the $0.5\degr$ spread between the two flight rows.
+  Whether S1 physically stops at $20\degr$ is unknown.
+\item \textbf{The remaining model--flight discrepancy} is at least $2.6\degr$. Its
+  cause is not identified. Candidates are the uneven wing, linkage calibration
+  error, slop or flex in the tail, errors in the sim's coefficients, and error in
+  the airspeed estimate.
+\end{itemize}
 
 \subsection*{6. The two roles of dihedral}
 
@@ -267,13 +312,52 @@ After 49.5 s & Rapid roll through inverted. \\
 \end{tabular}
 \end{center}
 
+\textbf{Roll command costs pitch.} Both panels share the two jobs. Pitch-up
+deflection is $(\delta_{S1}+\delta_{S4})/2$, and a right-roll command raises S1 and
+lowers S4. The two changes cancel in pitch only if both panels move equally, and
+here they do not:
+\begin{itemize}
+\item S1 may gain nothing, because it is at or near its $20\degr$ endpoint.
+\item S4 loses more than S1 gains. By the bench calibration a panel moves about
+  three times as far per microsecond below $15\degr$ as above it.
+\end{itemize}
+The cost below is the pitch-up deflection at the logged pitch command with no
+roll command, minus the deflection with the logged roll command. It assumes that
+S1 stops at $20\degr$; if it does not, the peak is $2.1\degr$ instead of
+$2.6\degr$.
+
+\begin{center}
+\begin{tabular}{lccc}
+\toprule
+Time & Right-roll command & Pitch-up deflection & Cost of roll \\
+\midrule
+45.4 s & $49\us$ & $17.3\degr$ & $0.0\degr$ \\
+45.7 s & $116\us$ & $14.8\degr$ & $1.6\degr$ \\
+45.9 s & $155\us$ & $14.3\degr$ & $2.6\degr$ \\
+46.1 s & $108\us$ & $16.5\degr$ & $0.7\degr$ \\
+46.2 s & $78\us$ & $17.4\degr$ & $0.0\degr$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Pitch-up deflection therefore fell by $3.0\degr$ just as the nose began to drop,
+and $2.6\degr$ of that came from the roll command, not from the eased pitch
+command. This probably helped start the drop. It does not explain the whole
+event: the cost was gone by 46.2~s while the nose kept falling, and it had
+reached $2.0\degr$ earlier in the turn without a departure.
+
+\textbf{Possible causes.}
 \begin{itemize}
 \item \textbf{Spiral mode:} the 48--49.5~s phase resembles a spiral dive, but the
   earlier pitch drop and bank growth are too abrupt for this mode alone.
-\item \textbf{Stall:} unlikely as the first cause. Ground speed was 11--12~m/s
-  against a calculated stall speed of 7.3~m/s, on a day reported as calm at
-  ground level. A later stall while pulling hard in the steep bank is possible.
-\item \textbf{Gust:} less likely on a calm day, but the wind at 60~m is unknown.
+\item \textbf{Stall:} less likely as the first cause, but not ruled out. Ground
+  speed was 11--12~m/s, but the aircraft had a tailwind component, so estimated
+  airspeed was only 9.5--10~m/s against a calculated level stall speed of
+  7.3~m/s. That leaves room for about 1.7--1.9~$g$ before the stall, less if the
+  estimated $C_{L,\max}$ is too high. A later stall while pulling hard in the
+  steep bank is possible.
+\item \textbf{Gust:} not ruled out. The day was reported as calm at ground level,
+  but the ground track suggests 2--2.6~m/s of wind at height (Section~3).
 \item \textbf{Mechanical:} not ruled out. A slipping linkage, loose horn or
   hinge, or a servo yielding under load would not appear in the log, which
   records commands and not surface positions.
