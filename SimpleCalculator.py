@@ -86,6 +86,16 @@ fuselage_tail    = 0.236      # m, tail end behind CG                     [FF me
 fuselage_width   = 0.050      # m, typical fuselage width                 [FF mesh]
 tail_lateral_rms = 0.035      # m, rms spanwise distance of tail mass     [est]
 
+# Fuselage side profile (pod, canopy and tail boom), for its destabilising
+# yaw moment. Silhouettes of the CAD meshes without the wing panels, tail
+# panels, ventral fin, motor and propeller. fuselage_side_area = 0 leaves the
+# fuselage out of Cn_beta.
+fuselage_side_area   = 0.0175             # m^2                           [FF mesh]
+fuselage_body_length = 0.363              # m, nose to end of boom        [FF mesh]
+fuselage_height_max  = 0.0749             # m                             [FF mesh]
+fuselage_heights     = (0.0667, 0.0245)   # m, at 1/4 and 3/4 body length [FF mesh]
+fuselage_widths      = (0.0514, 0.0275)   # m, at 1/4 and 3/4 body length [FF mesh]
+
 # ========== Airframe presets ==========
 # Each preset overrides the Foamfly inputs above. Inputs a preset leaves out
 # are assumed similar to Foamfly (no datum analysis for that airframe yet).
@@ -132,6 +142,12 @@ PRESETS = {
         "fuselage_nose":    0.164,
         "fuselage_tail":    0.244,
         "fuselage_width":   0.050,
+        # Side profile, measured as for Foamfly.
+        "fuselage_side_area":   0.0193,            # m^2                       [mesh]
+        "fuselage_body_length": 0.382,             # m                         [mesh]
+        "fuselage_height_max":  0.0717,            # m                         [mesh]
+        "fuselage_heights":     (0.0707, 0.0278),  # m                         [mesh]
+        "fuselage_widths":      (0.0544, 0.0258),  # m                         [mesh]
     },
 }
 AIRFRAME = os.environ.get("SIM_AIRFRAME", "foamfly").strip().lower()
@@ -203,7 +219,21 @@ SM   = x_np - CG_frac
 Cm_alpha = -Cl_alpha * SM
 
 # ========== Lateral-directional ==========
-Cn_beta = a_v * C_V
+Cn_beta_tail = a_v * C_V
+# Fuselage: destabilising. Side-area estimate (Torenbeek):
+#   Cn_beta_fus = -k_beta * (S_side * L / (S * b)) * sqrt(h1/h2) * (w2/w1)^(1/3)
+#   k_beta = 0.3 * x_cg/L + 0.75 * h_max/L - 0.105
+# with x_cg measured from the nose and 1, 2 at 1/4 and 3/4 of the length.
+# Slender-body theory on the same profiles, -(pi/2) * int(h^2 dx) / (S * b),
+# gives -0.073 (Foamfly) and -0.072 (Glass Box) as an independent check.
+# Not modelled: the wing/fuselage sidewash and wake at the tail, and the
+# fuselage's own (small) yaw damping.
+k_beta_fus = (0.3 * fuselage_nose / fuselage_body_length
+              + 0.75 * fuselage_height_max / fuselage_body_length - 0.105)
+Cn_beta_fus = (-k_beta_fus * fuselage_side_area * fuselage_body_length / (wing_area * b)
+               * math.sqrt(fuselage_heights[0] / fuselage_heights[1])
+               * (fuselage_widths[1] / fuselage_widths[0]) ** (1 / 3))
+Cn_beta = Cn_beta_tail + Cn_beta_fus
 # Roll due to sideslip, split in two: wing dihedral (Cl_beta) and the side
 # force acting Z_CP above the CG (CY_beta * Z_CP / b). Together they make the
 # effective dihedral: Cl_alpha * Gamma_eff / 4 = |Cl_beta| + |CY_beta| * Z_CP / b.
@@ -272,6 +302,7 @@ def main():
     print(f"  CL (trim)          = {CL_trim:.4f}")
     print(f"  Cm_q               = {Cm_q:.3f} 1/rad")
     print(f"  Cl_beta (total)    = {Cl_beta + CY_beta * Z_CP / b:.4f} 1/rad  (dihedral + side force)")
+    print(f"  Cn_beta            = {Cn_beta:.4f} 1/rad  (tail {Cn_beta_tail:+.4f}, fuselage {Cn_beta_fus:+.4f})")
     print(f"  V_H                = {V_H:.4f}")
     print(f"  AR_v               = {AR_v:.3f}")
     print(f"  d_eps/d_alpha      = {d_eps_d_alpha:.3f}")

@@ -7,7 +7,9 @@ where `elev` is the common (roll/yaw) slot and `rud` the differential
 (pitch) slot, after pitch subtrim. Flight-log sign conventions:
     common  term (S1+S4)/2 - 1500 = -elev : negative -> nose right (yaw right)
     pitch   term (S4-S1)/2        = -rud  : positive -> nose up
-Direct roll from the panels' side-force height is deliberately ignored.
+A yaw deflection also rolls the aircraft directly, against the yaw (adverse);
+see Ruddervators.moments. datums.tail_direct_roll (SIM_TAIL_ROLL=0) turns
+that off.
 """
 
 import math

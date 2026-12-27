@@ -1,5 +1,5 @@
 % Yaw-to-roll coupling for the Pilot-3 Y-tail aircraft (SimpleAircraftSim model)
-% Updated 2026-12-20. Numbers come from SimpleCalculator.py (wing: published
+% Updated 2026-12-25 (fuselage term in Cn_beta). Numbers come from SimpleCalculator.py (wing: published
 % datums; tail: CAD-mesh measurements) and SimpleActuators.py. They are model
 % values, not measured flight values. The point of this note is the symbolic
 % chain; the numbers only illustrate it.
@@ -58,6 +58,7 @@ C_{n_\beta}\,\beta + C_{n_\delta}\,\delta_{yaw} = 0
 $\bar{q}$ cancels: the sideslip produced per unit deflection is independent of
 airspeed. Note that $C_{n_\delta}$ and $C_{n_\beta}$ both grow with tail size,
 so a bigger tail is both stronger \emph{and} stiffer; only the ratio matters.
+The fuselage is destabilising and lowers $C_{n_\beta}$, which raises the ratio.
 
 \subsection*{4. Sideslip $\rightarrow$ roll moment}
 
@@ -131,7 +132,7 @@ $\tau$ & flap effectiveness (40\% movable) & 0.748 & calculator \\
 $l_t$ & tail moment arm & 0.180 m & CAD mesh \\
 $\Gamma_t$ & panel cant from horizontal & $42.5^\circ$ & published \\
 $S$, $b$ & wing area, span & 0.0404 m$^2$, 0.535 m & published \\
-$C_{n_\beta}$ & weathervane stiffness & 0.174 rad$^{-1}$ & calculator \\
+$C_{n_\beta}$ & weathervane stiffness (tail 0.174, fuselage $-0.069$) & 0.104 rad$^{-1}$ & calculator \\
 $C_{l_\beta}$ & dihedral ($\Gamma = 2^\circ$) & $-0.042$ rad$^{-1}$ & calculator \\
 $C_{Y_\beta} Z_{CP}/b$ & side force above CG & $-0.053$ rad$^{-1}$ & calculator \\
 $C_{l_p}$ & roll damping & $-0.804$ rad$^{-1}$ & calculator \\
@@ -144,7 +145,7 @@ Intermediate values:
 \begin{align*}
 \delta_{yaw} &= -0.04\, c \ \text{deg} \\
 C_{n_\delta} &= 0.158\ \mathrm{rad^{-1}}, \qquad
-  C_{n_\delta}/C_{n_\beta} = 0.908 \\
+  C_{n_\delta}/C_{n_\beta} = 1.51 \\
 C_{l_\beta,\mathrm{tot}} &= -0.042 - 0.053 = -0.095\ \mathrm{rad^{-1}}
   \quad (\Gamma_{\mathrm{eff}} = 4.5^\circ) \\
 \tau_p &= 0.028\ \text{s at } V = 11\ \text{m/s}
@@ -152,18 +153,19 @@ C_{l_\beta,\mathrm{tot}} &= -0.042 - 0.053 = -0.095\ \mathrm{rad^{-1}}
 
 Substituting into the boxed result ($p$ in deg/s, $V$ in m/s):
 \begin{align}
-p &\approx 0.400\, V\, \delta_{yaw} && (\delta_{yaw}\ \text{in deg}) \\
-p &\approx -0.016\, V\, c && (c\ \text{in}\ \mu\mathrm{s})
+p &\approx 0.667\, V\, \delta_{yaw} && (\delta_{yaw}\ \text{in deg}) \\
+p &\approx -0.027\, V\, c && (c\ \text{in}\ \mu\mathrm{s})
 \end{align}
 
 \textbf{Check against the sim:} at $V \approx 11$--$12$ m/s and $c = -100\,\mu$s,
-the formula gives $\beta \approx -3.6^\circ$ and $p \approx +18^\circ$/s.
-An open-loop step in an earlier version of the sim reached $+6.4^\circ$ roll at 0.5 s and $+33.4^\circ$ at
+the formula gives $\beta \approx -6.1^\circ$ and $p \approx +31^\circ$/s.
+Before the fuselage term was added it gave $-3.6^\circ$ and $+18^\circ$/s, and
+that is the version this check was run against. An open-loop step in an earlier version of the sim reached $+6.4^\circ$ roll at 0.5 s and $+33.4^\circ$ at
 2 s (about $18^\circ$/s once the sideslip had built), with $\beta$
-oscillating between $-1.2^\circ$ and $-5.6^\circ$ around the predicted value.
+oscillating between $-1.2^\circ$ and $-5.6^\circ$ around the value predicted then.
 
 \textbf{Against flight:} the typical roll rate in Flight 23 ($\approx 74^\circ$/s)
-is still several times what the model predicts, so at least one link in the
+is still more than twice what the model predicts, so at least one link in the
 chain is stronger on the real aircraft (surface throw, CG position, or the
 canted panels' direct rolling moment, which this chain omits).
 

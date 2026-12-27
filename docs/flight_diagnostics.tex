@@ -1,0 +1,305 @@
+% Flight diagnostics for Glass Box (Pilot-3A logs 1-8, focus on flight 8).
+% Written 2026-12-25. Flight numbers follow the 2026-12-18 renumbering.
+% Log figures come from pilot3_blackbox_1..8.csv (10 Hz). Sim figures use
+% SIM_AIRFRAME=glassbox, SIM_CONTROL_SCHEME=PA and decalage_deg = 5; they are
+% model values, not measured flight values. The analysis scripts were one-off
+% and are not in this repository. Sim figures include the fuselage term in
+% Cn_beta added on 2026-12-25.
+
+\documentclass{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\newcommand{\us}{\,\mu\mathrm{s}}
+\newcommand{\degr}{^\circ}
+\begin{document}
+
+\section*{Glass Box flight diagnostics}
+
+\subsection*{Summary}
+
+Flight 8 asked for $35\degr$ of right bank and held about $8\degr$, then
+departed at about 46~s.
+
+\begin{itemize}
+\item \textbf{The bank shortfall is explained by the control law plus a steady
+  left-rolling tendency.} SAM's roll command shrinks as the aircraft banks and
+  reaches zero at $35\degr$. The aircraft needed about $105\us$ of right command
+  to hold $8\degr$, so it stopped there. SAM never used more than $155\us$ of
+  its $250\us$ limit.
+\item \textbf{The likely source of the left tendency is uneven dihedral and
+  washout.} The unevenness is known; its size in flight has not been measured.
+\item \textbf{The departure is not explained.} The nose dropped first, against
+  a nose-up command. The spiral mode is too slow to account for it alone.
+\item \textbf{Next steps:} inspect the tail linkages, measure and trim out the
+  roll bias, and only then change the roll feedforward or gain.
+\end{itemize}
+
+\subsection*{1. Conventions}
+
+Bank $\phi$ is positive right wing down. Roll command $u$ is positive for a
+right turn:
+\begin{equation}
+u = 1500 - \frac{S_1 + S_4}{2} \quad [\mu\mathrm{s}],
+\qquad
+\delta = \frac{\delta_{S1} - \delta_{S4}}{2} \quad [\mathrm{deg}].
+\end{equation}
+This $u$ has the opposite sign to $c$ in \texttt{yaw\_to\_roll\_derivation.tex}.
+Sideslip $\beta$ is positive when the air arrives from the right.
+
+\subsection*{2. What deflection does to bank (flights 1--8)}
+
+Deflection sets how bank \emph{changes}, not bank itself. Averaged over
+2--3~s, the two are nearly unrelated ($r \approx 0.12$--$0.16$). Allowing for
+the current bank and roll rate, and measuring $\delta$ from each flight's mean:
+
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+Per $1\degr$ of extra $\delta$ & Estimate & 95\% range \\
+\midrule
+Bank change after 0.4 s & $5$--$6\degr$ & $3$--$8\degr$ \\
+Roll rate after 0.3 s & $17$--$20\degr$/s & $8$--$27\degr$/s \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The two ends of each estimate come from ordinary regression and from using the
+pilot's roll target as an independent input. Roll rate responds most
+0.2--0.3~s after the command. On flights left out of the fit, adding $\delta$
+raises the explained variance of the 0.4~s bank change from 49\% to 59\%.
+
+\textbf{Caveats.} Deflections are inferred from PWM, not measured. Flights 1--6
+use flight 7's linkage calibration. Simulating $1$--$3\degr$ of slop left the
+0.4~s figure at about $4$--$6\degr$. Flights 5 and 6 gave the wrong sign because
+SAM tied $\delta$ almost entirely to bank and roll rate, so the effect could not
+be isolated; this is not evidence of adverse roll.
+
+\subsection*{3. Flight 8: the sustained right turn (14.5--46 s)}
+
+\begin{center}
+\begin{tabular}{lc}
+\toprule
+Quantity & Value \\
+\midrule
+Bank requested & about $35\degr$ right \\
+Bank achieved & $8.2\degr$ mean, $23.8\degr$ peak \\
+Turn rate & about $8\degr$/s right \\
+Roll command & $105\us$ mean, $155\us$ peak ($250\us$ allowed) \\
+Net roll deflection $\delta$ & $2.4\degr$ mean \\
+Pitch-up command & $273\us$ mean \\
+Time with S1 past its calibrated $20\degr$ & 82\% \\
+Ground speed & 10.5 m/s mean \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+At the same pitch command, the full $250\us$ would give about $7.5\degr$ of
+$\delta$ by the bench calibration. The pitch-up demand kept S1 near the end of
+its travel, so most of the measured roll deflection came from S4. Whether S1
+physically stops at $20\degr$ is unknown.
+
+\subsection*{4. Why SAM stops short}
+
+For a target $0 \le \phi_t \le 35\degr$ and bank $0 \le \phi \le 35\degr$, with
+$k_p = 1.5$, a feedforward of $100\us$ at full stick, and zero roll rate:
+\begin{equation}
+u = k_p(\phi_t - \phi)
+  + 100\,\frac{\phi_t}{35}\left(1 - \frac{\phi}{35}\right).
+\end{equation}
+Let the aircraft need a steady command $B + h\phi$. $B$ cancels a constant left
+bias and $h$ is the self-levelling tendency. The settled bank is
+\begin{equation}
+\boxed{\;
+\phi = \frac{\left(k_p + \dfrac{100}{35}\right)\phi_t - B}
+            {k_p + h + \dfrac{100\,\phi_t}{35^2}}
+\;}
+\end{equation}
+At full right stick with $h = 0$ this is $\phi = 35\degr - B/4.36$. With
+$B = 105\us$ it gives $11\degr$, close to the $8\degr$ flown. Roll-rate
+attenuation probably accounts for some of the difference.
+
+\begin{itemize}
+\item \textbf{There is no holding input at a full-stick target.} Both terms are
+  zero there, so an aircraft that needs steady command must settle short.
+\item \textbf{Partial stick overshoots in the ideal case.} With $B = h = 0$, a
+  $17.5\degr$ target settles at $26\degr$, because the feedforward fades to zero
+  at $35\degr$ and not at the target.
+\item \textbf{Gain alone is a weak fix.} If the $105\us$ need stayed constant,
+  $k_p = 2.9$ would settle at about $17\degr$. Removing the taper would give
+  about $32\degr$ at the present gain.
+\end{itemize}
+
+The full $105\us$ is probably not all constant bias: with the stick centred it
+would settle the aircraft near $B/k_p = 70\degr$ left. Flight 8 was almost
+entirely full right stick, so it cannot separate $B$ from $h$. Flight 4 supports
+a left bias: with a $30\degr$ target, full-stick turns had a median bank of
+$50\degr$ to the left but $9\degr$ to the right.
+
+\subsection*{5. Stability}
+
+\subsubsection*{Yaw stability in the sim}
+
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+Quantity & Symbol & Value \\
+\midrule
+Yaw (weathervane) stability, total & $C_{n_\beta}$ & $+0.130$ /rad \\
+\quad tail & & $+0.191$ /rad \\
+\quad fuselage & & $-0.061$ /rad \\
+Yaw damping & $C_{n_r}$ & $-0.147$ /rad \\
+Effective dihedral, total & $C_{l_\beta,\mathrm{tot}}$ & $-0.115$ /rad \\
+Roll due to yaw rate & $C_{l_r}$ & $+0.158$ /rad \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The fuselage term comes from its side silhouette in the CAD mesh (193~cm$^2$,
+38~cm long). Slender-body theory on the same profile gives $-0.072$ as an
+independent check.
+
+$C_{n_\beta}$ is probably still too high. Flight 8 rocked in roll at about
+1.15~Hz where the sim predicts about 1.6~Hz (1.9~Hz without the fuselage).
+Since frequency goes roughly with
+$\sqrt{C_{n_\beta}}$,
+\begin{equation}
+C_{n_\beta,\mathrm{real}} \approx 0.130 \left(\frac{1.15}{1.6}\right)^2
+\approx 0.07\ \text{/rad}.
+\end{equation}
+This assumes that the rocking is the Dutch roll and that the estimated
+$I_{zz}$ is right.
+
+\subsubsection*{Modes in the sim, surfaces fixed, 9--12 m/s}
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+Mode & Behaviour & Status \\
+\midrule
+Spiral & doubles in 4--80 s & near neutral, slightly unstable \\
+Dutch roll & 1.3--1.7 Hz, $\zeta \approx 0.17$ & stable, lightly damped \\
+Phugoid & about 0.2 Hz, $\zeta \approx 0.1$--$0.2$ & stable, lightly damped \\
+Short period & 1.3--1.8 Hz, $\zeta \approx 0.5$ & well damped \\
+Roll & halves in 0.02--0.03 s & very well damped \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+With SAM modelled without delay, the spiral is stable in level flight at all
+three speeds tried (9, 10.5 and 12~m/s); Dutch-roll damping falls slightly. In flight~8 the
+rocking persisted, so the real Dutch roll appears closer to the edge than the
+sim's.
+
+\subsubsection*{Self-levelling $h$ in the sim}
+
+Values are near wings level, in $\mu$s per degree of bank. Negative means the
+turn tightens by itself.
+
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+Airspeed & Level flight & Climbing 1.5 m/s \\
+\midrule
+8.5 m/s & $-1.1$ & $-1.7$ \\
+9 m/s & $-0.8$ & $-1.4$ \\
+10.5 m/s & $-0.3$ & $-0.8$ \\
+12 m/s & $0.0$ & $-0.4$ \\
+14 m/s & $+0.1$ & not enough thrust \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+A tail incidence of $3\degr$ (the prototype) gives the same $h$ as $5\degr$; the
+extra incidence saves about $50\us$ of pitch-up command. \textbf{The sign of $h$
+on the real aircraft is unknown.} The sim is close to neutral, and a somewhat
+lower $C_{n_\beta}$ turns slow tightening into slow levelling.
+
+In the sim, holding $8\degr$ right at 10.5~m/s in a 1.5~m/s climb takes about
+$6\us$ of \emph{left} command. Flight~8 took $105\us$ of \emph{right} command.
+That gap of about $110\us$ comes from something the model omits, such as the
+uneven wing.
+
+\subsection*{6. The two roles of dihedral}
+
+Dihedral rolls the aircraft away from the side the air arrives from.
+
+\begin{enumerate}
+\item \textbf{Entry.} Right yaw puts the air on the left ($\beta < 0$), so
+  dihedral rolls the aircraft right, into the turn.
+\item \textbf{Established turn.} Once the command eases, the aircraft slips
+  toward the low wing ($\beta > 0$) and dihedral rolls it back toward level.
+\end{enumerate}
+
+With a $20\degr$ target in the sim, the change came for good at about 3~s
+and $25\degr$ of bank. With the entry command held, it never came, and bank
+reached $66\degr$. What tightens a turn is the faster outer wing ($C_{l_r}$) and the fin
+($C_{n_\beta}$), not dihedral. The usual approximate condition for a stable
+spiral is
+\begin{equation}
+|C_{l_\beta,\mathrm{tot}}|\,|C_{n_r}| > C_{l_r}\,C_{n_\beta},
+\end{equation}
+which is $0.017$ against $0.021$ here: slightly unstable. More dihedral helps the
+spiral and the tail's roll authority but tends to worsen Dutch roll. A larger
+fin does roughly the reverse. A longer tail arm is the better compromise,
+because $C_{n_\beta}$ grows with the arm and $C_{n_r}$ with its square.
+
+\textbf{Adverse roll.} The ruddervators also roll the aircraft directly against
+the yaw, at $-0.31$ times the yaw moment. For a $50\us$ step in the sim this
+gives at most about $0.3\degr$ of wrong-way bank, gone within 0.25~s. The 10~Hz
+logs cannot confirm or rule it out.
+
+\subsection*{7. Flight 8: the departure}
+
+\begin{center}
+\begin{tabular}{lp{0.72\linewidth}}
+\toprule
+Time & Event \\
+\midrule
+45--46 s & Bank rocks between about $-5\degr$ and $+23\degr$. \\
+45.6--46.9 s & \textbf{Pitch falls from $+14\degr$ to $-10\degr$} with bank under
+  $23\degr$, while the nose-up command rises from about 210 to $267\us$. \\
+46.8--48.2 s & Bank grows from $15\degr$ to $50\degr$, about $25\degr$/s. \\
+48--49.5 s & Steepening diving turn. Nose-up command is around its $300\us$ limit
+  (250 plus subtrim); left-roll command is only 7--$37\us$. \\
+After 49.5 s & Rapid roll through inverted. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{itemize}
+\item \textbf{Spiral mode:} the 48--49.5~s phase resembles a spiral dive, but the
+  earlier pitch drop and bank growth are too abrupt for this mode alone.
+\item \textbf{Stall:} unlikely as the first cause. Ground speed was 11--12~m/s
+  against a calculated stall speed of 7.3~m/s, on a day reported as calm at
+  ground level. A later stall while pulling hard in the steep bank is possible.
+\item \textbf{Gust:} less likely on a calm day, but the wind at 60~m is unknown.
+\item \textbf{Mechanical:} not ruled out. A slipping linkage, loose horn or
+  hinge, or a servo yielding under load would not appear in the log, which
+  records commands and not surface positions.
+\end{itemize}
+
+There is no airspeed or angle-of-attack record, so these cannot be separated
+from the log.
+
+\subsection*{8. Recommended actions}
+
+\begin{enumerate}
+\item \textbf{Inspect the tail before flying.} Command full nose-up on the bench
+  and press gently on each ruddervator, S1 especially.
+\item \textbf{Measure the roll bias.} Fly straight with the roll stick centred
+  and note the settled bank. Ignoring $h$, $B \approx 1.5 \times$ degrees of left
+  bank. Add a roll trim or correct the wing.
+\item \textbf{Compare equal left and right turns.} If only one falls short, bias
+  remains. If both do, the aircraft is self-levelling.
+\item \textbf{Then adjust SAM.} Let the feedforward last past the target, fading
+  out by about $50\degr$. Raise \texttt{roll\_kp} in small steps, to 2.0--2.2
+  first, and watch the rocking. Consider a small, limited integrator last.
+\item \textbf{Compare fin and tail-arm changes in the sim} before building a
+  larger ventral fin, which also adds $C_{n_\beta}$.
+\item \textbf{Improve the logging.} Log at 50~Hz or more with gyro yaw rate, and
+  add airspeed if practical. Short left and right stick pulses of several sizes
+  would expose the slop and tighten the estimates in Section~2.
+\end{enumerate}
+
+\end{document}
