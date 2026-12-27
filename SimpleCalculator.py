@@ -116,12 +116,15 @@ PRESETS = {
         # LE sweep and taper ~0.88).
         "lambda_taper":     0.9,         #                                      [user, trial]
         "Lambda_LE_deg":    2.0,         # deg                                  [user, trial]
-        # CG 30 mm behind the root LE (user, 2026-12-27; was 33.2, not measured
-        # yet); with the sweep that is ~0.26 MAC. The mesh distances below were
-        # taken from a CG at 33.2 mm, so each is shifted by the same 3.2 mm: l_t,
-        # fuselage_nose, fuselage_tail and point_masses. Move them with the CG.
-        "CG_from_root_le":  0.0300,      # m                                    [user]
-        "l_t":              0.1952,      # m, CG to panel 1/4-chord             [mesh]
+        # CG 33.2 mm behind the root LE (user: about right, not measured; 30 was
+        # tried 2026-12-27); with the sweep that is ~0.29 MAC. l_t, fuselage_nose,
+        # fuselage_tail and point_masses are measured from it: move them together.
+        "CG_from_root_le":  0.0332,      # m                                    [user]
+        # CG height: provisional estimate, 20 mm below the thrust line (mesh
+        # heights, estimated masses, battery and avionics on the pod floor, GPS
+        # up top). tail_cp_height_m in SimpleDatums is measured from the same CG.
+        "h_T":              0.020,       # m, thrust line above the CG          [est]
+        "l_t":              0.192,       # m, CG to panel 1/4-chord             [mesh]
         "tail_panel_area":  0.00634,     # m^2, one panel (39.2 fixed + 24.2 movable cm^2) [mesh]
         "tail_span":        0.1035,      # m, one panel's span                  [mesh]
         "tail_cant_deg":    42.5,        # deg (movable 42.5, fixed 44.1)       [mesh]
@@ -137,12 +140,12 @@ PRESETS = {
         "wing_mass":        0.045,
         "tail_mass":        0.010,
         "point_masses": {
-            "battery":    (0.030, 0.0768),
-            "avionics":   (0.025, 0.0368),
-            "motor+prop": (0.020, -0.1052),   # prop/motor ~10 cm behind the CG
+            "battery":    (0.030, 0.080),
+            "avionics":   (0.025, 0.040),
+            "motor+prop": (0.020, -0.102),   # prop/motor ~10 cm behind the CG
         },
-        "fuselage_nose":    0.1608,
-        "fuselage_tail":    0.2472,
+        "fuselage_nose":    0.164,
+        "fuselage_tail":    0.244,
         "fuselage_width":   0.050,
         # Side profile, measured as for Foamfly.
         "fuselage_side_area":   0.0193,            # m^2                       [mesh]

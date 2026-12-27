@@ -110,12 +110,13 @@ wash_coverage   = 0.5     # effective share of tail dynamic pressure in the wash
 # The lateral offset dominates (vertical force components at +-y_cp) and is
 # measured from the meshes (panel area centroids). The CG sits below the
 # ruddervator ACs (user, 2026-12-17); heights here are from the meshes with
-# the CG placed h_T = 1.7 cm below the prop centroid (thrust line). The
+# the CG placed h_T below the prop centroid (thrust line): 1.7 cm for
+# Foamfly, 2.0 cm for Glass Box. The
 # render CG in fly.py's MODEL_FRAMES sits higher than that and is visual only.
 tail_direct_roll = _os.environ.get("SIM_TAIL_ROLL", "1").strip() not in ("0", "false", "off")
 _TAIL_CP = {   # (lateral offset of each panel's centroid, height above CG), m
     "foamfly":  (0.040, 0.006), # mesh centroid y 0.0403, ~0.6 cm above the CG
-    "glassbox": (0.043, 0.013), # mesh centroid y 0.0430, ~1.3 cm above the CG
+    "glassbox": (0.043, 0.016), # mesh centroid y 0.0430, ~1.6 cm above the CG
 }
 tail_cp_lateral_m, tail_cp_height_m = _TAIL_CP[AIRFRAME]
 
