@@ -20,6 +20,7 @@ or its direct mode.
 | `pilot3_flight_page.py`, `pilot3_flight_gif.py` | Interactive page and GIF renderers shared with real flight logs. |
 | `animation_aircraft.obj` | Foamfly mesh used by the GIF renderer. |
 | `glassbox_aircraft.obj` | Glass Box mesh (Onshape export), the live sim's default. |
+| `docs/flight_diagnostics.tex` | Glass Box flight diagnostics from the Pilot-3 logs, focused on flight 8. |
 | `docs/yaw_to_roll_derivation.tex` | Derivation of how ruddervator yaw becomes roll, incl. the control-power (k_yaw, k_pitch) formulation. |
 
 ## Usage
@@ -122,29 +123,3 @@ not the physical prop: the real one is ~6.4 cm, and a literal small-disk model
 over-drives pitch. This pair makes the sim fly closest to the real Glass Box.
 Set the coverage to 0 to disable. At 10 m/s it raises tail control power by
 about 1.2x at 30% throttle, 1.5x at 60% and 1.8x at full throttle.
-
-## Status (2026-12-17)
-
-Mapping the control-surface deflection through the bench-measured 3-point
-interpolation (see Surface map) reproduces the observed flight characteristics
-of Glass Box:
-
-- a constant need to pull up: with only +5 deg of up travel past neutral, trim
-  eats most of the remaining up throw;
-- underdamped tail-wagging: a lightly damped yaw-roll (Dutch roll) mode that
-  SAM's corrections feed;
-- anemic remaining throw for unwinding turns (slalom maneuvers).
-
-Within this model, SAM appears to behave as intended. The results suggest two airframe changes:
-
-1. **Trim acquisition**: more decalage via tail incidence, so level flight no
-   longer sits near the end of the up travel.
-2. **Yaw damping**: more fixed vertical area (e.g. a larger ventral fin) to
-   raise Cn_r and settle the tail-wagging.
-
-Earlier notes: replaying flight 4 (since removed) with the old linear map,
-the sim rolled about 3x slower than the real aircraft; the propwash model and
-the surface map close that gap. The propwash model is a calibrated stand-in
-rather than a first-principles one: wash on the fixed tail would also stiffen
-Cn_beta and Cn_r, which a fuller model would need to include. Inertias are
-component-mass estimates, not measurements.
